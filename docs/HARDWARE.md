@@ -87,6 +87,13 @@ Use the **UART** USB-C port (CP210x bridge, GPIO43/44) for flashing and the seri
 
 `platformio.ini` env `esp32s3`: board `esp32-s3-devkitc-1`, `espressif32@6.9.0` (Arduino core 2.0.x), `memory_type = opi_opi`, `-DBOARD_HAS_PSRAM`, flash used as **16 MB** (`default_16MB.csv`, 6.25 MB app ×2 for OTA, SPIFFS for the web UI).
 
+Shortcut: `./flash.sh` (web UI + firmware + monitor). Also `fw`, `fs`, `build`, `monitor`, `erase`. The board shows up as `/dev/cu.usbserial-*` (CP2102N). Close any open serial monitor before flashing.
+
+Presets, written into the SPIFFS image by `./flash.sh` / `./flash.sh fs`:
+- Wi-Fi: `.env` (gitignored; copy from `.env.example`), written to `/data/wifi.csv`.
+- Stations: `stations.csv` (name⇥url⇥volume-offset), written to `/data/playlist.csv`.
+- ⚠ `fs` overwrites the device's playlist and Wi-Fi. Make station changes in `stations.csv`, not in the web UI. `fw` leaves them alone.
+
 ```sh
 pio run                 # build
 pio run -t uploadfs     # upload web UI (yoRadio/data) to SPIFFS
