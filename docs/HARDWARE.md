@@ -3,7 +3,7 @@
 Living document. Update whenever wiring, components or pin config change.
 Pin config in code: [`yoRadio/myoptions.h`](../yoRadio/myoptions.h) · build config: [`platformio.ini`](../platformio.ini)
 
-_Last updated: 2026-11-29_
+_Last updated: 2026-12-06_
 
 ## Components
 
@@ -11,7 +11,7 @@ _Last updated: 2026-11-29_
 |---|------|---------|--------|
 | 1 | **ESP32-S3-DevKitC-1 v1.1** | Module **ESP32-S3-WROOM-2 N32R16V**: 32 MB octal flash + 16 MB octal PSRAM, both 1.8 V. RGB LED (WS2812) on GPIO38. | in use |
 | 2 | **Adafruit PCM5102 I2S DAC** (#6250) | 112 dB SNR, VIN 3.3–5 V, 3.3 V logic, **line-level out only** (≥1 kΩ load, no headphones), 3.5 mm jack + Lout/G/Rout pads. Output is ground-centred (not AC-coupled). | wiring planned |
-| – | Display | TBD (custom display + animations later) | – |
+| 3 | **1.28" round TFT, GC9A01** (AliExpress, silkscreen "1.28\"TFT VER1.0") | 240×240 IPS, 4-wire SPI (write-only, no MISO), onboard LDO (U3), VCC 3.3–5 V, 3.3 V logic. Backlight always on (no BL pin). R8 = pull-down on CS; silkscreen says CS/RST may be left open (we connect them). | wired, not yet flashed |
 
 ## Wiring
 
@@ -40,6 +40,30 @@ _Last updated: 2026-11-29_
  J1-7  GPIO7 ──────────────────────────────────────────  MU
  J1-22 GND  ───────────────────────────────────────────  GND
 ```
+
+### ESP32-S3 ↔ GC9A01 display
+
+| Display pin | ESP32-S3 | Header pos | Notes |
+|-------------|----------|-----------|-------|
+| VCC | 3V3    | J1-2  | |
+| GND | GND    | J3-1 (or J1-22) | |
+| SCL | GPIO12 | J1-18 | SPI clock, S3 default `SCK` |
+| SDA | GPIO11 | J1-17 | SPI data, S3 default `MOSI` |
+| DC  | GPIO9  | J1-15 | `TFT_DC 9` (data/command select) |
+| CS  | GPIO10 | J1-16 | `TFT_CS 10` |
+| RST | GPIO14 | J1-20 | `TFT_RST 14` |
+
+```
+ ESP32-S3-DevKitC-1 (J1)                                  GC9A01 1.28" round
+ J1-2  3V3   ──────────────────────────────────────────  VCC
+ J1-15 GPIO9  ─────────────────────────────────────────  DC
+ J1-16 GPIO10 ─────────────────────────────────────────  CS
+ J1-17 GPIO11 ─────────────────────────────────────────  SDA
+ J1-18 GPIO12 ─────────────────────────────────────────  SCL
+ J1-20 GPIO14 ─────────────────────────────────────────  RST
+ J3-1  GND   ──────────────────────────────────────────  GND
+```
+Driver: yoRadio's built-in `DSP_GC9A01A` (`src/displays/displayGC9A01A.cpp`, layout in `src/displays/conf/displayGC9A01Aconf.h`), needs Adafruit GFX + BusIO (`lib_deps`). Keep jumper wires short (< ~15 cm). SPI runs at tens of MHz.
 
 ### PCM5102 pin reference (Adafruit #6250)
 
@@ -75,12 +99,13 @@ Use the **UART** USB-C port (CP210x bridge, GPIO43/44) for flashing and the seri
 | 43, 44 | avoid | UART0 TX/RX (flash + serial monitor) |
 | 38 | onboard | RGB LED (v1.1). yoRadio LED disabled in myoptions.h |
 | 0, 3, 45, 46 | avoid | strapping pins (boot mode / VDD_SPI / JTAG) |
-| 9–14 | free, **kept for display** | contiguous on J1, SPI via GPIO matrix |
+| 9, 10, 11, 12, 14 | **used** | GC9A01 display: DC, CS, MOSI, SCK, RST |
+| 13 | **reserved** | default SPI MISO, claimed by `SPI.begin()`. Display doesn't use it |
 | 1, 2, 8, 15–18, 21, 39–42 | free | |
 | 26–34 | n/a | not broken out / used internally |
 
 ## Power
-- Board powered over USB (UART port). The DAC takes power from the board's 3V3 pin.
+- Board powered over USB (UART port). The DAC and the display take power from the board's 3V3 pins.
 - Don't feed 5V/3V3 pins while USB is plugged in (Espressif: power sources are mutually exclusive).
 
 ## Build / flash (PlatformIO)
@@ -108,13 +133,16 @@ First boot: join Wi-Fi `yoRadioAP` (password `12345987`), open http://192.168.4.
 |------|------|--------|
 | 2026-11-29 | Chose pins, created myoptions.h + platformio.ini | `pio run` and `pio run -t buildfs` succeed (flash 20 %, RAM 20 %) |
 | 2026-11-29 | MU wired to GPIO7, `MUTE_PIN 7` / `MUTE_VAL LOW` added | not yet flashed |
-| | Wire DAC, flash, check serial log shows `audio: I2S (6, 4, 5)` and PSRAM | pending |
-| | Play a station via DAC | pending |
+| 2026-11-29 | Flashed, played a station via DAC → Marshall speakers (line in) | ✅ works. Sound reported as "flat / little bass", under investigation |
+| 2026-11-29 | stations.csv switched to the best streams found (SRG AAC-LC 192k, streambase MP3 192k, Zürisee MP3 256k). Added Flashback FM | ✅ flashed, sounds much better |
+| 2026-11-29 | Added Radio Paradise FLAC (Ogg FLAC 44.1 kHz/16 bit, ~1 Mbit/s) as a lossless test | not yet flashed. Watch for stutter (buffer / `changeMaxBlockSize`) |
+| 2026-11-29 | Added 9 techno/EDM stations (MP3 192–320k, all checked with ffprobe) → 26 stations | not yet flashed |
+| 2026-12-06 | GC9A01 round display wired (GPIO9–12, 14). `DSP_MODEL DSP_GC9A01A` + `TFT_*` pins set, Adafruit GFX/BusIO added to `lib_deps` | `pio run` succeeds (flash 21 %, RAM 19.8 %). Not yet flashed |
 
 ## Open questions / TODO
 - MU is driven by GPIO7 now, so whether the board pulls MU up on its own no longer matters.
 - Use the full 32 MB of flash (needs a custom partition table and a check that Arduino handles >16 MB OPI).
-- Display choice for custom animations. Keep GPIO9–14 free for it.
+- Display next steps: check that audio doesn't stutter with the display on (FLAC station), add custom graphics, and add a spectrum animation (tap `audio_process_extern`, FFT on core 0, audio stays on core 1).
 
 ## References
 - [ESP32-S3-DevKitC-1 v1.1 user guide](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s3/esp32-s3-devkitc-1/user_guide_v1.1.html)

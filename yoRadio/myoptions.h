@@ -4,11 +4,18 @@
 /*******************************************************
   Board:  ESP32-S3-DevKitC-1 v1.1, module ESP32-S3-WROOM-2 N32R16V
   DAC:    Adafruit PCM5102 I2S DAC (#6250)
+  Display: 1.28" round 240x240 IPS, GC9A01, 4-wire SPI (AliExpress "1.28"TFT VER1.0")
   Wiring and GPIO map: ../docs/HARDWARE.md (keep both in sync!)
 ********************************************************/
 
 #define L10N_LANGUAGE     EN
-#define DSP_MODEL         DSP_DUMMY         /*  no display yet */
+
+/*  Display (GC9A01). SCK/MOSI are the S3 default SPI pins (variant pins_arduino.h):
+    SCK=GPIO12 (-> SCL, J1-18), MOSI=GPIO11 (-> SDA, J1-17). MISO=GPIO13 is claimed by SPI.begin(), leave unused. */
+#define DSP_MODEL         DSP_GC9A01A
+#define TFT_CS            10                /*  -> CS  (J1-16) */
+#define TFT_DC            9                 /*  -> DC  (J1-15) */
+#define TFT_RST           14                /*  -> RST (J1-20) */
 
 /*  I2S DAC (PCM5102)  */
 #define I2S_DOUT          6                 /*  -> DAC DIN  (J1-6) */
