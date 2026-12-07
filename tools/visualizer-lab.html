@@ -1,0 +1,924 @@
+<title>Visualizer Construction Set</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@400;500;600&display=swap">
+<style>
+/* Layout: instrument bench. Device on a sticky stage at left, control rack at right; stacks on phones.
+   Single deliberate dark look (it simulates a black round glass), so no light theme. */
+:root {
+  --bg: #0c0f13;          /* bench */
+  --panel: #12171d;       /* rack */
+  --panel-2: #171d25;     /* raised control */
+  --line: #232c37;        /* hairlines */
+  --fg: #d6dee7;          /* text */
+  --muted: #7d8b9a;       /* labels */
+  --accent: #7fd0ff;      /* device light blue */
+  --accent-ink: #06121a;  /* text on accent */
+  --warn: #e8b35a;        /* "not in firmware yet" */
+  --ok: #6fd3a0;          /* "in firmware" */
+  --font-ui: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  background: var(--bg); color: var(--fg); font-family: var(--font-ui); font-size: 14px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 20px 40px;
+}
+.app { display: grid; grid-template-columns: minmax(0, 520px) minmax(0, 1fr); gap: 28px; max-width: 1400px; margin: 0 auto; align-items: start; }
+@media (max-width: 960px) { .app { grid-template-columns: minmax(0, 1fr); } }
+
+header.top { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; max-width: 1400px; margin: 0 auto 18px; }
+h1 { font-weight: 600; font-size: 22px; letter-spacing: 0.01em; margin: 0; text-wrap: balance; }
+h1 span { color: var(--accent); }
+.sub { color: var(--muted); font-size: 13px; max-width: 70ch; }
+
+/* ---------- stage ---------- */
+.stage { position: sticky; top: env(safe-area-inset-top, 0px); display: flex; flex-direction: column; gap: 14px; }
+@media (max-width: 960px) { .stage { position: static; } }
+.device {
+  position: relative; width: 100%; max-width: 520px; aspect-ratio: 1; margin: 0 auto;
+  border-radius: 50%; padding: 4.5%;
+  background: radial-gradient(circle at 35% 30%, #1d2732 0%, #0b1016 60%, #05080b 100%);
+  box-shadow: 0 0 0 1px #2a3542, 0 20px 50px rgba(0,0,0,.55), inset 0 0 0 6px #0f1a26;
+}
+.glass { position: relative; width: 100%; height: 100%; border-radius: 50%; overflow: hidden; background: #000; }
+.glass canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+.glass::after { content: ""; position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
+  background: linear-gradient(140deg, rgba(255,255,255,.07) 0%, rgba(255,255,255,0) 38%); }
+.devlabel { text-align: center; font-family: var(--font-mono); font-size: 11px; color: var(--muted); letter-spacing: .06em; }
+.readout { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 8px; }
+.readout div { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+.readout b { display: block; font-family: var(--font-mono); font-weight: 500; font-size: 16px; font-variant-numeric: tabular-nums; }
+.readout small { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+
+.source { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; flex-wrap: wrap; }
+.seg button { border: 0; border-right: 1px solid var(--line); background: var(--panel-2); color: var(--fg); padding: 7px 11px; font: inherit; cursor: pointer; }
+.seg button:last-child { border-right: 0; }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+button.btn { border: 1px solid var(--line); background: var(--panel-2); color: var(--fg); padding: 7px 12px; border-radius: 6px; font: inherit; cursor: pointer; }
+button.btn:hover, .seg button:hover { border-color: #3a4757; }
+button.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hint { color: var(--muted); font-size: 12px; }
+.filebtn { position: relative; overflow: hidden; }
+.filebtn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+#streamUrl { font-family: var(--font-mono); font-size: 12px; }
+
+/* ---------- rack ---------- */
+.rack { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.presets { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { border: 1px solid var(--line); background: var(--panel-2); color: var(--fg); border-radius: 999px; padding: 5px 11px; font: inherit; font-size: 13px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+.chip[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.chip .x { color: var(--muted); }
+.types { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 6px; }
+.type { text-align: left; border: 1px solid var(--line); background: var(--panel-2); color: var(--fg); border-radius: 6px; padding: 8px 10px; cursor: pointer; font: inherit; }
+.type[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.type b { display: block; font-weight: 600; }
+.type small { color: var(--muted); font-size: 11px; }
+
+details.sec { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+details.sec > summary { list-style: none; cursor: pointer; padding: 11px 14px; display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+details.sec > summary::-webkit-details-marker { display: none; }
+details.sec > summary h2 { margin: 0; font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; }
+details.sec > summary span { color: var(--muted); font-size: 12px; }
+details.sec[open] > summary { border-bottom: 1px solid var(--line); }
+.ctrls { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 22px; padding: 10px 14px 14px; }
+.ctl { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 2px 10px; align-items: center; padding: 5px 0; min-width: 0; }
+.ctl label { font-size: 13px; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ctl .val { font-family: var(--font-mono); font-size: 12px; color: var(--accent); font-variant-numeric: tabular-nums; text-align: right; }
+.ctl input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); }
+.ctl select { grid-column: 2; background: var(--panel-2); color: var(--fg); border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px; font: inherit; font-size: 13px; }
+.ctl input[type=color] { width: 44px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 5px; background: none; }
+.ctl input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
+.ctl .help { grid-column: 1 / -1; color: var(--muted); font-size: 11.5px; line-height: 1.35; }
+.tag { font-family: var(--font-mono); font-size: 9.5px; letter-spacing: .04em; padding: 1px 5px; border-radius: 3px; border: 1px solid currentColor; white-space: nowrap; }
+.tag.fw { color: var(--ok); }
+.tag.new { color: var(--warn); }
+
+.export { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.export textarea { width: 100%; min-height: 220px; resize: vertical; background: #090c10; color: #bfe6ff; border: 1px solid var(--line); border-radius: 6px; padding: 10px; font-family: var(--font-mono); font-size: 12px; line-height: 1.45; }
+.saveRow input[type=text] { background: var(--panel-2); border: 1px solid var(--line); color: var(--fg); border-radius: 6px; padding: 7px 10px; font: inherit; min-width: 0; flex: 1 1 140px; }
+.toast { min-height: 1.2em; color: var(--ok); font-size: 12px; }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+</style>
+
+<header class="top">
+  <h1>Visualizer <span>Construction Set</span></h1>
+  <div class="sub">A twin of the round GC9A01 radio screen. It runs the same chain as the firmware: FFT, then log bands, then auto gain, then physics. Change anything, keep what looks good, and copy the export into the radio.</div>
+</header>
+
+<main class="app">
+  <section class="stage" aria-label="Simulated display">
+    <div class="device"><div class="glass"><canvas id="screen" width="240" height="240" aria-label="Simulated 240 by 240 round display"></canvas></div></div>
+    <div class="devlabel">GC9A01 · 240×240 · 1.28″ ROUND IPS · RGB565</div>
+    <div class="readout">
+      <div><small>Preview fps</small><b id="rFps">–</b></div>
+      <div><small>Device est.</small><b id="rDev">–</b></div>
+      <div><small>Avg level</small><b id="rLvl">–</b></div>
+    </div>
+    <div class="source">
+      <div class="row">
+        <div class="seg" role="group" aria-label="Audio source">
+          <button id="srcSim" aria-pressed="true">Simulated music</button>
+          <button id="srcDemo" aria-pressed="false">Demo beat (sound)</button>
+          <button id="srcFile" aria-pressed="false" class="filebtn">Your audio file…<input id="fileIn" type="file" accept="audio/*" aria-label="Load an audio file"></button>
+          <button id="srcStream" aria-pressed="false">Radio stream</button>
+        </div>
+        <button class="btn" id="playBtn">Pause</button>
+      </div>
+      <div class="row saveRow">
+        <input type="text" id="streamUrl" value="https://stream.streambase.ch/ffm/mp3-192/direct/" aria-label="Stream URL" spellcheck="false">
+      </div>
+      <div class="hint" id="srcHint">The simulated source is silent. It fakes kick, snare, hats, bass and melody straight in the band domain. For real dynamics, load an MP3 of what you listen to.</div>
+    </div>
+  </section>
+
+  <section class="rack">
+    <div class="presets">
+      <div class="row" style="justify-content:space-between">
+        <strong>Presets</strong>
+        <div class="row">
+          <button class="btn" id="surprise">Surprise me</button>
+          <button class="btn" id="resetBtn">Reset preset</button>
+        </div>
+      </div>
+      <div class="chips" id="presetChips"></div>
+      <div class="row saveRow">
+        <input type="text" id="presetName" placeholder="Name this look" aria-label="Preset name">
+        <button class="btn primary" id="savePreset">Save preset</button>
+      </div>
+      <div class="toast" id="toast" role="status"></div>
+    </div>
+
+    <div class="presets">
+      <strong>View type</strong>
+      <div class="types" id="types"></div>
+    </div>
+
+    <div id="sections"></div>
+
+    <div class="export">
+      <div class="row" style="justify-content:space-between">
+        <strong>Export</strong>
+        <div class="seg" role="group" aria-label="Export format">
+          <button id="exCpp" aria-pressed="true">Firmware (C++)</button>
+          <button id="exJson" aria-pressed="false">JSON</button>
+        </div>
+      </div>
+      <textarea id="exportText" spellcheck="false" aria-label="Export text"></textarea>
+      <div class="row">
+        <button class="btn primary" id="copyBtn">Copy</button>
+        <button class="btn" id="applyJson">Apply pasted JSON</button>
+        <span class="hint">To load a look, paste its JSON into the box and choose Apply.</span>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+(() => {
+'use strict';
+const W = 240, R = 120;
+const cv = document.getElementById('screen');
+const ctx = cv.getContext('2d', { willReadFrequently: true });
+
+/* ======================= settings ======================= */
+const DEFAULTS = {
+  type: 'bars',
+  // spectrum (shared, maps to VIS_* defines)
+  fftSize: 512, bands: 24, fMin: 40, fMax: 16000, tilt: 3, target: 0.40, range: 30, agc: 0.02,
+  gamma: 1.0, softLimit: 0, blur: 0, blurPasses: 1,
+  // motion
+  motion: 'attack', attackTau: 0.06, release: 0.40, springHz: 3.0, damping: 0.6,
+  // tips
+  caps: true, capH: 2, capGap: 2, capHold: 0.35, gravity: 500, kickVel: 1800, kickGain: 0.35, kickCooldown: 4,
+  // bars
+  barStyle: 'solid', gap: 2, spanW: 216, floor: 'chord', baseY: 186, segH: 4, segGap: 1, maskMargin: 3,
+  // line / scope
+  thickness: 3, lineY: 120, amplitude: 95, mirror: true, edgeFade: false, roundMask: false, taper: false,
+  fill: false, scopeSmooth: 0.3,
+  // radial / ring
+  innerR: 42, maxLen: 70, barFill: 0.6, symmetric: true, rotate: 0, ringR: 70, ringAmp: 40, ringInner: true, ringFill: false,
+  // color
+  bg: '#000000', c1: '#7fd0ff', c2: '#2a7fb8', capColor: '#d8f2ff', gradient: 'height', hueSpread: 120, hueSpeed: 0,
+  fillTop: '#2c78b0', fillBottom: '#0a2440',
+  // effects
+  trail: 0, halo: 0, haloStrength: 0.35,
+  // device
+  fpsCap: 30, simulateDevice: true, spiMHz: 80, rgb565: true, cycle: 0,
+};
+
+const TYPES = [
+  { id: 'bars',   name: 'Bars',       desc: 'Towers + flying tips', fw: true },
+  { id: 'line',   name: 'Line',       desc: 'Line, optional mirror', fw: true },
+  { id: 'radial', name: 'Radial',     desc: 'Bars around the circle', fw: false },
+  { id: 'ring',   name: 'Ring',       desc: 'Pulsing circle outline', fw: false },
+  { id: 'scope',  name: 'Scope',      desc: 'Raw waveform', fw: false },
+];
+
+// Built-in looks. The first four match the firmware views 1:1.
+const BUILTIN = {
+  'bars (fw)':  { type: 'bars' },
+  'wave (fw)':  { type: 'line', edgeFade: true, roundMask: true, lineY: 117, amplitude: 105, motion: 'spring', springHz: 1.8, damping: 0.55, agc: 0.016,
+                  blur: 0.6, blurPasses: 2, gamma: 0.8, softLimit: 0.6, c1: '#a8ffb4', c2: '#39e26a' },
+  'free (fw)':  { type: 'line', blur: 0.5 },
+  'free1 (fw)': { type: 'line', blur: 0.5, mirror: false },
+  'halo ring':  { type: 'ring', motion: 'spring', springHz: 2.5, damping: 0.5, blur: 0.6, blurPasses: 2, halo: 3, haloStrength: 0.3,
+                  trail: 0.55, c1: '#9fdcff', c2: '#3a6fd8', ringFill: true },
+  'sunburst':   { type: 'radial', bands: 32, gradient: 'band', c1: '#7fd0ff', c2: '#8f7bff', trail: 0.35, caps: true },
+  'hill':       { type: 'line', mirror: false, fill: true, lineY: 160, amplitude: 110, motion: 'spring', springHz: 2.2, damping: 0.7,
+                  blur: 0.6, blurPasses: 3 },
+  'led dots':   { type: 'bars', barStyle: 'dots', bands: 16, gap: 4, gradient: 'hue', hueSpread: 90, c1: '#5fd6ff' },
+  'scope glow': { type: 'scope', halo: 4, haloStrength: 0.35, trail: 0.6, edgeFade: true, amplitude: 70 },
+};
+
+/* Control schema. `fw` = already a firmware setting, `new` = would need porting. `show` limits a control to some view types. */
+const ALL = ['bars','line','radial','ring','scope'];
+const SECTIONS = [
+  { id: 'spectrum', title: 'Spectrum', note: 'how sound becomes 0..1 levels', ctrls: [
+    { k: 'bands', label: 'Bands / towers', min: 6, max: 64, step: 1, fw: 1, help: 'More bands give finer detail and a busier picture.' },
+    { k: 'fftSize', label: 'FFT size', type: 'select', opts: [256, 512, 1024, 2048], fw: 1, help: 'Bigger gives sharper bass but reacts later.' },
+    { k: 'fMin', label: 'Lowest Hz', min: 20, max: 200, step: 5, fw: 1 },
+    { k: 'fMax', label: 'Highest Hz', min: 4000, max: 20000, step: 500, fw: 1 },
+    { k: 'tilt', label: 'Treble boost dB/oct', min: 0, max: 6, step: 0.5, fw: 1, help: 'Music has less energy up high. This evens it out.' },
+    { k: 'target', label: 'Average height', min: 0.1, max: 0.8, step: 0.01, fw: 1, help: 'Where an average band sits. 0.5 is the middle.' },
+    { k: 'range', label: 'Dynamic range dB', min: 10, max: 60, step: 1, fw: 1, help: 'Higher is calmer with smaller differences. Lower is punchier.' },
+    { k: 'agc', label: 'Auto gain speed', min: 0.002, max: 0.1, step: 0.002, fw: 1 },
+    { k: 'gamma', label: 'Gamma', min: 0.4, max: 2, step: 0.05, fw: 'line', help: 'Below 1 lifts quiet parts and flattens peaks. Above 1 gives spikier peaks.' },
+    { k: 'softLimit', label: 'Soft limit (flat tops)', min: 0, max: 0.95, step: 0.05, fw: 'line', help: '0 is off. Peaks above this level get squashed.' },
+    { k: 'blur', label: 'Neighbour blur', min: 0, max: 1, step: 0.05, fw: 'line', help: 'Blends each band with its neighbours for a smoother shape.' },
+    { k: 'blurPasses', label: 'Blur passes', min: 1, max: 4, step: 1, fw: 'line' },
+  ]},
+  { id: 'motion', title: 'Motion', note: 'how fast things move', ctrls: [
+    { k: 'motion', label: 'Motion model', type: 'select', opts: ['attack', 'spring'], fw: 1, help: 'With attack, values rise fast and fall at a steady rate, like the bars. Spring flows and slightly overshoots.' },
+    { k: 'attackTau', label: 'Rise time s', min: 0.005, max: 0.4, step: 0.005, fw: 1, show: m => m.motion === 'attack' },
+    { k: 'release', label: 'Fall speed (heights/s)', min: 0.05, max: 3, step: 0.05, fw: 1, show: m => m.motion === 'attack' },
+    { k: 'springHz', label: 'Spring speed Hz', min: 0.5, max: 10, step: 0.1, fw: 'line', show: m => m.motion === 'spring' },
+    { k: 'damping', label: 'Damping', min: 0.15, max: 1.5, step: 0.05, fw: 'line', show: m => m.motion === 'spring', help: 'Below 1 is bouncy and flowing. 1 settles without overshoot.' },
+  ]},
+  { id: 'tips', title: 'Tips', note: 'the caps that fly off', show: ['bars','radial'], ctrls: [
+    { k: 'caps', label: 'Show tips', type: 'bool', fw: 'bars' },
+    { k: 'capH', label: 'Tip height px', min: 1, max: 6, step: 1, fw: 'bars' },
+    { k: 'capGap', label: 'Gap above tower px', min: 0, max: 6, step: 1, fw: 'bars' },
+    { k: 'capHold', label: 'Hang time s', min: 0, max: 1.5, step: 0.05, fw: 'bars' },
+    { k: 'gravity', label: 'Gravity px/s²', min: 50, max: 2000, step: 10, fw: 'bars' },
+    { k: 'kickVel', label: 'Throw threshold px/s', min: 200, max: 5000, step: 50, fw: 'bars', help: 'How fast a tower must jump to throw its tip. Higher means rarer.' },
+    { k: 'kickGain', label: 'Throw strength', min: 0, max: 1.2, step: 0.05, fw: 'bars' },
+    { k: 'kickCooldown', label: 'Throw cooldown s', min: 0, max: 10, step: 0.5, fw: 'bars' },
+  ]},
+  { id: 'shape', title: 'Shape', note: 'geometry of the view', ctrls: [
+    { k: 'barStyle', label: 'Tower style', type: 'select', opts: ['solid', 'blocks', 'dots'], fw: 'new', show: ['bars'] },
+    { k: 'gap', label: 'Gap px', min: 0, max: 10, step: 1, fw: 'bars', show: ['bars'] },
+    { k: 'spanW', label: 'Total width px', min: 80, max: 240, step: 2, fw: 'bars', show: ['bars'] },
+    { k: 'floor', label: 'Floor', type: 'select', opts: ['chord', 'flat'], fw: 'new', show: ['bars'], help: 'Chord means each tower stands on the round edge. Flat means one straight floor.' },
+    { k: 'baseY', label: 'Flat floor y', min: 120, max: 235, step: 1, fw: 'new', show: m => m.type === 'bars' && m.floor === 'flat' },
+    { k: 'segH', label: 'Block height px', min: 1, max: 12, step: 1, fw: 'new', show: m => m.type === 'bars' && m.barStyle === 'blocks' },
+    { k: 'segGap', label: 'Block gap px', min: 1, max: 6, step: 1, fw: 'new', show: m => m.type === 'bars' && m.barStyle !== 'solid' },
+    { k: 'thickness', label: 'Line thickness px', min: 1, max: 10, step: 1, fw: 'line', show: ['line', 'ring', 'scope'] },
+    { k: 'lineY', label: 'Rest position y', min: 40, max: 220, step: 1, fw: 'line', show: ['line', 'scope'] },
+    { k: 'amplitude', label: 'Swing px', min: 10, max: 140, step: 1, fw: 'line', show: ['line', 'scope'] },
+    { k: 'mirror', label: 'Mirrored second line', type: 'bool', fw: 'line', show: ['line'] },
+    { k: 'fill', label: 'Fill below line', type: 'bool', fw: 'new', show: ['line'] },
+    { k: 'edgeFade', label: 'Fade out at edges', type: 'bool', fw: 'line', show: ['line', 'scope'] },
+    { k: 'roundMask', label: 'Keep inside the glass', type: 'bool', fw: 'line', show: ['line'] },
+    { k: 'taper', label: 'Taper ends (sine)', type: 'bool', fw: 'line', show: ['line'] },
+    { k: 'scopeSmooth', label: 'Waveform smoothing', min: 0, max: 0.95, step: 0.05, fw: 'new', show: ['scope'] },
+    { k: 'innerR', label: 'Inner radius px', min: 0, max: 100, step: 1, fw: 'new', show: ['radial'] },
+    { k: 'maxLen', label: 'Max length px', min: 10, max: 118, step: 1, fw: 'new', show: ['radial'] },
+    { k: 'barFill', label: 'Bar width share', min: 0.1, max: 1, step: 0.05, fw: 'new', show: ['radial'] },
+    { k: 'symmetric', label: 'Mirror left/right', type: 'bool', fw: 'new', show: ['radial', 'ring'] },
+    { k: 'rotate', label: 'Rotation °/s', min: -90, max: 90, step: 1, fw: 'new', show: ['radial', 'ring'] },
+    { k: 'ringR', label: 'Ring radius px', min: 20, max: 110, step: 1, fw: 'new', show: ['ring'] },
+    { k: 'ringAmp', label: 'Ring swing px', min: 5, max: 90, step: 1, fw: 'new', show: ['ring'] },
+    { k: 'ringInner', label: 'Inner mirrored ring', type: 'bool', fw: 'new', show: ['ring'] },
+    { k: 'ringFill', label: 'Fill between rings', type: 'bool', fw: 'new', show: ['ring'] },
+  ]},
+  { id: 'color', title: 'Color', note: 'shown as RGB565, like on the device', ctrls: [
+    { k: 'bg', label: 'Background', type: 'color', fw: 1 },
+    { k: 'c1', label: 'Main color (tops, line)', type: 'color', fw: 1 },
+    { k: 'c2', label: 'Second color (bottoms, mirror)', type: 'color', fw: 1 },
+    { k: 'capColor', label: 'Tip color', type: 'color', fw: 1, show: ['bars', 'radial'] },
+    { k: 'gradient', label: 'Color mode', type: 'select', opts: ['solid', 'height', 'band', 'hue'], fw: 'new',
+      help: 'Height fades from the second color at the bottom to the main color at the top. Band fades from left to right. Hue gives a rainbow that starts at the main color.' },
+    { k: 'hueSpread', label: 'Hue spread °', min: 0, max: 360, step: 5, fw: 'new', show: m => m.gradient === 'hue' },
+    { k: 'hueSpeed', label: 'Hue drift °/s', min: -120, max: 120, step: 1, fw: 'new', show: m => m.gradient === 'hue' },
+    { k: 'fillTop', label: 'Fill near line', type: 'color', fw: 'new', show: m => (m.type === 'line' && m.fill) || (m.type === 'ring' && m.ringFill) },
+    { k: 'fillBottom', label: 'Fill deep end', type: 'color', fw: 'new', show: m => m.type === 'line' && m.fill },
+  ]},
+  { id: 'effects', title: 'Effects', note: 'glow and afterglow', ctrls: [
+    { k: 'trail', label: 'Trails (afterglow)', min: 0, max: 0.95, step: 0.05, fw: 'new', help: 'The last frame fades out instead of being cleared. On the device this costs one pass over the frame.' },
+    { k: 'halo', label: 'Halo width px', min: 0, max: 10, step: 1, fw: 'new', help: 'A wider, dimmer copy is drawn underneath, which gives a cheap glow the device can do too.' },
+    { k: 'haloStrength', label: 'Halo strength', min: 0.05, max: 0.9, step: 0.05, fw: 'new', show: m => m.halo > 0 },
+  ]},
+  { id: 'device', title: 'Device', note: 'what the real screen can do', ctrls: [
+    { k: 'simulateDevice', label: 'Simulate device frame rate', type: 'bool', fw: 1, help: 'Renders at the frame rate the ESP32 reaches, so motion looks the same as on the radio.' },
+    { k: 'spiMHz', label: 'SPI clock MHz', type: 'select', opts: [40, 60, 80], fw: 1 },
+    { k: 'fpsCap', label: 'FPS cap', min: 10, max: 60, step: 1, fw: 1 },
+    { k: 'rgb565', label: 'RGB565 colors', type: 'bool', fw: 1, help: 'The display has 65k colors. This shows banding the way the radio would.' },
+    { k: 'cycle', label: 'Auto-cycle presets s', min: 0, max: 60, step: 5, fw: 1, help: '0 is off. Otherwise it steps through all the preset chips.' },
+  ]},
+];
+
+let cfg = { ...DEFAULTS };
+let activePreset = 'bars (fw)';
+let userPresets = {};
+try { userPresets = JSON.parse(localStorage.getItem('vcs.presets') || '{}') || {}; } catch (e) { userPresets = {}; }
+
+/* ======================= color helpers ======================= */
+const hex2rgb = h => { const n = parseInt(h.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; };
+const rgb2hex = (r, g, b) => '#' + [r, g, b].map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
+const mix = (a, b, t) => { const A = hex2rgb(a), B = hex2rgb(b); return rgb2hex(A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t, A[2] + (B[2] - A[2]) * t); };
+const to565 = h => { const [r, g, b] = hex2rgb(h); return ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3); };
+const hex565 = h => '0x' + to565(h).toString(16).toUpperCase().padStart(4, '0');
+function rgb2hsl(r, g, b) { r /= 255; g /= 255; b /= 255; const mx = Math.max(r, g, b), mn = Math.min(r, g, b); let h = 0, s = 0; const l = (mx + mn) / 2;
+  if (mx !== mn) { const d = mx - mn; s = l > .5 ? d / (2 - mx - mn) : d / (mx + mn);
+    h = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; h *= 60; } return [h, s, l]; }
+let hueDrift = 0;
+// color at band position u (0..1) and height share v (0..1)
+function colorAt(u, v) {
+  switch (cfg.gradient) {
+    case 'solid': return cfg.c1;
+    case 'height': return mix(cfg.c2, cfg.c1, Math.max(0, Math.min(1, v)));
+    case 'band': return mix(cfg.c1, cfg.c2, u);
+    case 'hue': { const [h, s, l] = rgb2hsl(...hex2rgb(cfg.c1)); return `hsl(${(h + u * cfg.hueSpread + hueDrift) % 360} ${Math.round(s * 100)}% ${Math.round(l * 100)}%)`; }
+  }
+  return cfg.c1;
+}
+
+/* ======================= audio ======================= */
+let actx = null, analyser = null, master = null, mode = 'sim', paused = false;
+let freqBuf = null, timeBuf = null, audioEl = null, mediaSrc = null, streamEl = null, streamSrc = null, demoTimer = null, demoNext = 0, demoStep = 0;
+function ensureAudio() {
+  if (actx) return;
+  actx = new (window.AudioContext || window.webkitAudioContext)();
+  master = actx.createGain(); master.gain.value = 0.8;
+  analyser = actx.createAnalyser(); analyser.smoothingTimeConstant = 0;
+  master.connect(analyser); analyser.connect(actx.destination);
+}
+function setFft() {
+  if (!analyser) return;
+  analyser.fftSize = cfg.fftSize;
+  freqBuf = new Float32Array(analyser.frequencyBinCount);
+  timeBuf = new Float32Array(analyser.fftSize);
+}
+// --- demo beat synth: 122 BPM, 16th-note scheduler ---
+let noiseBuf = null;
+function noise() { if (!noiseBuf) { noiseBuf = actx.createBuffer(1, actx.sampleRate, actx.sampleRate); const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; } const s = actx.createBufferSource(); s.buffer = noiseBuf; return s; }
+function env(g, t, a, peak, d) { g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + d); }
+const BASS = [36, 36, 48, 36, 39, 39, 51, 39, 34, 34, 46, 34, 41, 41, 43, 46];
+const CHORDS = [[60, 63, 67], [58, 63, 67], [56, 60, 63], [58, 62, 65]];
+const mhz = n => 440 * Math.pow(2, (n - 69) / 12);
+function scheduleStep(step, t) {
+  const s16 = step % 16, bar = Math.floor(step / 16);
+  if (s16 % 4 === 0) { // kick
+    const o = actx.createOscillator(), g = actx.createGain(); o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.12);
+    env(g, t, 0.003, 1.0, 0.32); o.connect(g).connect(master); o.start(t); o.stop(t + 0.4); }
+  if (s16 === 4 || s16 === 12) { // snare
+    const n = noise(), f = actx.createBiquadFilter(), g = actx.createGain(); f.type = 'bandpass'; f.frequency.value = 1800; f.Q.value = 0.7;
+    env(g, t, 0.002, 0.6, 0.18); n.connect(f).connect(g).connect(master); n.start(t); n.stop(t + 0.25); }
+  if (s16 % 2 === 1) { // hats
+    const n = noise(), f = actx.createBiquadFilter(), g = actx.createGain(); f.type = 'highpass'; f.frequency.value = 7000;
+    env(g, t, 0.001, s16 % 4 === 3 ? 0.25 : 0.12, 0.05); n.connect(f).connect(g).connect(master); n.start(t); n.stop(t + 0.08); }
+  { // bass
+    const o = actx.createOscillator(), f = actx.createBiquadFilter(), g = actx.createGain(); o.type = 'sawtooth'; o.frequency.value = mhz(BASS[s16]);
+    f.type = 'lowpass'; f.frequency.setValueAtTime(900, t); f.frequency.exponentialRampToValueAtTime(180, t + 0.12);
+    env(g, t, 0.005, 0.28, 0.11); o.connect(f).connect(g).connect(master); o.start(t); o.stop(t + 0.14); }
+  if (s16 === 0) { // pad chord, one per bar
+    CHORDS[bar % 4].forEach((n, i) => { const o = actx.createOscillator(), g = actx.createGain(); o.type = 'triangle'; o.frequency.value = mhz(n + 12); o.detune.value = (i - 1) * 7;
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.06, t + 0.25); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.9);
+      o.connect(g).connect(master); o.start(t); o.stop(t + 2); }); }
+  if (s16 === 6 || s16 === 10 || s16 === 14) { // little lead
+    const o = actx.createOscillator(), g = actx.createGain(); o.type = 'square'; o.frequency.value = mhz(CHORDS[bar % 4][(s16 / 2) % 3] + 24);
+    env(g, t, 0.004, 0.05, 0.16); o.connect(g).connect(master); o.start(t); o.stop(t + 0.2); }
+}
+function startDemo() {
+  ensureAudio(); setFft(); actx.resume();
+  const stepDur = 60 / 122 / 4; demoNext = actx.currentTime + 0.05; demoStep = 0;
+  clearInterval(demoTimer);
+  demoTimer = setInterval(() => { while (demoNext < actx.currentTime + 0.12) { scheduleStep(demoStep++, demoNext); demoNext += stepDur; } }, 25);
+}
+function stopDemo() { clearInterval(demoTimer); demoTimer = null; }
+
+/* --- simulated source: band-domain music generator (silent) --- */
+let simT = 0;
+function simFrame(dt, edges, centers) {
+  simT += dt;
+  const bpm = 122, beat = simT * bpm / 60, ph = beat % 1, bar = Math.floor(beat / 4);
+  const kick = Math.exp(-ph * 9), snare = (Math.floor(beat) % 2 === 1) ? Math.exp(-ph * 7) : 0;
+  const hat = Math.exp(-((beat * 2) % 1) * 18);
+  const bassF = 45 + 30 * ((Math.floor(beat * 2) * 7) % 5) / 4;
+  const melF = 400 * Math.pow(2, ((Math.floor(beat * 2) * 5 + bar * 3) % 12) / 12);
+  const out = new Array(centers.length);
+  for (let b = 0; b < centers.length; b++) {
+    const f = centers[b], lf = Math.log2(f);
+    let p = 1e-6 * Math.pow(f / 100, -1.0);                                   // pink-ish floor
+    p += 0.9 * kick * Math.exp(-Math.pow((lf - Math.log2(60)) / 0.9, 2));     // kick
+    p += 0.25 * Math.exp(-Math.pow((lf - Math.log2(bassF)) / 0.35, 2));       // bass
+    p += 0.06 * snare * Math.exp(-Math.pow((lf - Math.log2(1800)) / 1.6, 2)); // snare
+    p += 0.01 * hat * (f > 5000 ? 1 : 0.05);                                  // hats
+    for (let h = 1; h <= 3; h++) p += (0.03 / h) * Math.exp(-Math.pow((lf - Math.log2(melF * h)) / 0.12, 2)); // melody
+    p *= 1 + 0.5 * (Math.random() - 0.5);                                     // FFT jitter
+    out[b] = 10 * Math.log10(p);
+  }
+  return out;
+}
+function simWave(n) { // time-domain for the scope
+  const a = new Float32Array(n), sr = 44100, beat = simT * 122 / 60, ph = beat % 1;
+  const k = Math.exp(-ph * 9);
+  for (let i = 0; i < n; i++) { const t = simT + i / sr;
+    a[i] = 0.6 * k * Math.sin(2 * Math.PI * 55 * t) + 0.25 * Math.sin(2 * Math.PI * 110 * t) * (0.6 + 0.4 * Math.sin(beat)) + 0.08 * Math.sin(2 * Math.PI * 660 * t) + 0.03 * (Math.random() - 0.5); }
+  return a;
+}
+
+/* ======================= spectrum (mirrors Spectrum.cpp) ======================= */
+let edges = [], centers = [], tiltArr = [], avgDb = null, lastBandKey = '';
+function buildBands(sr) {
+  const N = cfg.fftSize, n = cfg.bands, binHz = sr / N, maxBin = N / 2;
+  const fmax = Math.min(cfg.fMax, sr / 2);
+  edges = [];
+  for (let b = 0; b <= n; b++) {
+    let bin = Math.round(cfg.fMin * Math.pow(fmax / cfg.fMin, b / n) / binHz);
+    if (bin < 1) bin = 1; if (b > 0 && bin <= edges[b - 1]) bin = edges[b - 1] + 1; if (bin > maxBin) bin = maxBin;
+    edges.push(bin);
+  }
+  centers = []; tiltArr = [];
+  for (let b = 0; b < n; b++) { const fc = Math.sqrt(edges[b] * edges[b + 1]) * binHz; centers.push(fc); tiltArr.push(cfg.tilt * Math.log2(Math.max(fc, cfg.fMin) / cfg.fMin)); }
+}
+function computeBands(dt) {
+  const sr = actx ? actx.sampleRate : 44100;
+  const key = [cfg.fftSize, cfg.bands, cfg.fMin, cfg.fMax, cfg.tilt, sr].join();
+  if (key !== lastBandKey) { buildBands(sr); lastBandKey = key; }
+  const n = cfg.bands; let db;
+  const live = (mode === 'demo' || mode === 'file' || mode === 'stream') && analyser && !paused;
+  if (mode === 'sim' && !paused) {
+    db = simFrame(dt, edges, centers).map((v, i) => v + tiltArr[i]);
+  } else if (live) {
+    if (analyser.fftSize !== cfg.fftSize) setFft();
+    analyser.getFloatFrequencyData(freqBuf);
+    db = [];
+    for (let b = 0; b < n; b++) { let p = -200; for (let k = edges[b]; k < edges[b + 1]; k++) if (freqBuf[k] > p) p = freqBuf[k]; db.push(p + tiltArr[b]); }
+  } else return new Array(n).fill(0);
+  let mean = 0; for (const v of db) mean += v; mean /= n;
+  const alpha = 1 - Math.pow(1 - cfg.agc, Math.max(1, dt * 27)); // firmware applies it ~27x per second
+  avgDb = avgDb === null ? mean : avgDb + (mean - avgDb) * alpha;
+  const ref = Math.max(avgDb, -100);
+  return db.map(v => Math.max(0, Math.min(1, cfg.target + (v - ref) / cfg.range)));
+}
+// shaping shared by all views (gamma, soft limit, neighbour blur) - mirrors LineView::update step 1
+function shape(bands) {
+  let t = bands.map(v => {
+    let x = cfg.gamma !== 1 ? Math.pow(v, cfg.gamma) : v;
+    if (cfg.softLimit > 0 && x > cfg.softLimit) { const room = 1 - cfg.softLimit; x = cfg.softLimit + room * Math.tanh((x - cfg.softLimit) / room); }
+    return x;
+  });
+  const k = cfg.blur * 0.5, n = t.length;
+  for (let p = 0; p < cfg.blurPasses && k > 0; p++) t = t.map((v, i) => v * (1 - 2 * k) + (t[Math.max(0, i - 1)] + t[Math.min(n - 1, i + 1)]) * k);
+  return t;
+}
+
+/* ======================= motion (levels 0..1) ======================= */
+let lvl = [], vel = [];
+function moveLevels(tgt, dt) {
+  const n = tgt.length;
+  if (lvl.length !== n) { lvl = new Array(n).fill(0); vel = new Array(n).fill(0); }
+  const up = 1 - Math.exp(-dt / cfg.attackTau), w = 2 * Math.PI * cfg.springHz;
+  for (let i = 0; i < n; i++) {
+    if (cfg.motion === 'spring') {
+      vel[i] += (w * w * (tgt[i] - lvl[i]) - 2 * cfg.damping * w * vel[i]) * dt;
+      lvl[i] += vel[i] * dt; if (lvl[i] < -0.1) { lvl[i] = -0.1; vel[i] = 0; } if (lvl[i] > 1.1) { lvl[i] = 1.1; vel[i] = 0; }
+    } else if (tgt[i] > lvl[i]) lvl[i] += (tgt[i] - lvl[i]) * up;
+    else lvl[i] = Math.max(tgt[i], lvl[i] - cfg.release * dt);
+  }
+  return lvl;
+}
+// tips: same rules as BarsView.cpp, in "units" (px for bars/radial)
+let caps = [];
+function moveCaps(heights, prevHeights, maxH, dt) {
+  const n = heights.length;
+  if (caps.length !== n) caps = Array.from({ length: n }, () => ({ y: 0, v: 0, hold: 0, cool: 0 }));
+  for (let i = 0; i < n; i++) {
+    const c = caps[i], h = heights[i], vb = (h - prevHeights[i]) / dt;
+    if (c.cool > 0) c.cool -= dt;
+    if (c.y <= h) { if (vb > cfg.kickVel && c.cool <= 0) { c.v = vb * cfg.kickGain; c.cool = cfg.kickCooldown; } else c.v = 0; c.y = h; c.hold = cfg.capHold; }
+    else if (c.v <= 0 && c.hold > 0) c.hold -= dt;
+    else { c.v -= cfg.gravity * dt; c.y += c.v * dt; const m = maxH[i]; if (c.y > m) { c.y = m; if (c.v > 0) c.v = 0; } if (c.y <= h) { c.y = h; c.v = 0; } }
+  }
+}
+
+/* ======================= views ======================= */
+function chordHalf(dx, margin = 3) { const r = R - margin; return Math.abs(dx) < r ? Math.sqrt(r * r - dx * dx) : 0; }
+let prevPx = [];
+function strokeWithHalo(path, color, width) {
+  if (cfg.halo > 0) { ctx.strokeStyle = mixAny(cfg.bg, color, cfg.haloStrength); ctx.lineWidth = width + cfg.halo * 2; ctx.stroke(path); }
+  ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke(path);
+}
+function mixAny(bg, c, t) { if (typeof c === 'string' && c.startsWith('#')) return mix(bg, c, t); const g = ctx.createLinearGradient(0, 0, 1, 0); return c; }
+
+function drawBars(L, dt) {
+  const n = L.length, span = Math.min(cfg.spanW, W);
+  const bw = Math.max(1, Math.floor((span - cfg.gap * (n - 1)) / n));
+  const total = n * bw + (n - 1) * cfg.gap, x0 = Math.floor((W - total) / 2);
+  const floors = [], maxH = [], xs = [];
+  let tallest = 1;
+  for (let i = 0; i < n; i++) {
+    const x = x0 + i * (bw + cfg.gap); xs.push(x);
+    const dx = Math.max(Math.abs(x - R), Math.abs(x + bw - R));
+    const half = chordHalf(dx, cfg.maskMargin);
+    const top = Math.ceil(R - half);
+    const floor = cfg.floor === 'chord' ? Math.floor(R + half) : Math.min(cfg.baseY, Math.floor(R + half));
+    floors.push(floor);
+    const m = Math.max(0, floor - top - (cfg.caps ? cfg.capH + cfg.capGap : 0)); maxH.push(m); tallest = Math.max(tallest, m);
+  }
+  const h = L.map((v, i) => Math.max(0, v) * maxH[i]);
+  if (prevPx.length !== n) prevPx = h.slice();
+  if (cfg.caps) moveCaps(h, prevPx, maxH, dt);
+  prevPx = h.slice();
+  for (let i = 0; i < n; i++) {
+    const hh = Math.round(h[i]), x = xs[i], fl = floors[i], u = n > 1 ? i / (n - 1) : 0;
+    if (hh > 0) {
+      let fill;
+      if (cfg.gradient === 'height') { fill = ctx.createLinearGradient(0, fl, 0, fl - tallest); fill.addColorStop(0, cfg.c2); fill.addColorStop(1, cfg.c1); }
+      else fill = colorAt(u, hh / tallest);
+      if (cfg.halo > 0) { ctx.fillStyle = mix(cfg.bg, typeof fill === 'string' && fill.startsWith('#') ? fill : cfg.c1, cfg.haloStrength); ctx.fillRect(x - cfg.halo, fl - hh - cfg.halo, bw + cfg.halo * 2, hh + cfg.halo); }
+      ctx.fillStyle = fill;
+      if (cfg.barStyle === 'solid') ctx.fillRect(x, fl - hh, bw, hh);
+      else if (cfg.barStyle === 'blocks') { const st = cfg.segH + cfg.segGap; for (let y0 = 0; y0 < hh; y0 += st) { const sh = Math.min(cfg.segH, hh - y0); ctx.fillRect(x, fl - y0 - sh, bw, sh); } }
+      else { const d = bw, st = d + cfg.segGap; ctx.beginPath(); for (let y0 = 0; y0 + d <= hh + 0.5; y0 += st) { ctx.moveTo(x + d, fl - y0 - d / 2); ctx.arc(x + d / 2, fl - y0 - d / 2, d / 2, 0, Math.PI * 2); } ctx.fill(); }
+    }
+    if (cfg.caps) { const cy = Math.round(caps[i].y) + cfg.capGap; ctx.fillStyle = cfg.capColor; ctx.fillRect(x, fl - cy - cfg.capH, bw, cfg.capH); }
+  }
+}
+
+// y per column for line-type views (cosine interpolation between band points, as in LineView.cpp)
+function lineProfile(L) {
+  const n = L.length, ys = new Float32Array(W);
+  for (let x = 0; x < W; x++) {
+    let v = 0;
+    if (n >= 2) { const pos = x * (n - 1) / (W - 1); let i = Math.floor(pos); if (i >= n - 1) i = n - 2; const f = (1 - Math.cos((pos - i) * Math.PI)) / 2; v = L[i] * (1 - f) + L[i + 1] * f; }
+    let a = cfg.amplitude;
+    if (cfg.roundMask) a = Math.min(a, chordHalf(x + 0.5 - R, 6) - cfg.thickness);
+    if (cfg.taper) a *= Math.sin(Math.PI * (x + 0.5) / W);
+    if (cfg.edgeFade) a *= siri(x);
+    ys[x] = v * Math.max(0, a);
+  }
+  return ys;
+}
+function siri(x) { const K = 4, u = 4 * (x + 0.5) / W - 2; return Math.pow(K / (K + u ** 4), K); }
+function horizontalStroke(base, fadeEdges) {
+  // gradient across x: color mode + edge fade toward the background
+  const g = ctx.createLinearGradient(0, 0, W, 0);
+  for (let s = 0; s <= 24; s++) {
+    const u = s / 24, x = u * (W - 1);
+    let c = cfg.gradient === 'band' || cfg.gradient === 'hue' ? colorAt(u, 1) : base;
+    if (fadeEdges) { const sh = Math.min(1, siri(x) * 3); c = c.startsWith('#') ? mix(cfg.bg, c, sh) : c; }
+    g.addColorStop(u, c);
+  }
+  return g;
+}
+function drawLine(L) {
+  const ys = lineProfile(L), base = cfg.lineY;
+  const up = new Path2D(), dn = new Path2D();
+  for (let x = 0; x < W; x++) { const y = base - ys[x]; x ? up.lineTo(x, y) : up.moveTo(x, y); }
+  for (let x = 0; x < W; x++) { const y = base + ys[x]; x ? dn.lineTo(x, y) : dn.moveTo(x, y); }
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  if (cfg.fill && !cfg.mirror) {
+    const area = new Path2D(up); area.lineTo(W, W); area.lineTo(0, W); area.closePath();
+    const g = ctx.createLinearGradient(0, base - cfg.amplitude, 0, W); g.addColorStop(0, cfg.fillTop); g.addColorStop(1, cfg.fillBottom);
+    ctx.fillStyle = g; ctx.fill(area);
+  }
+  const main = cfg.gradient === 'height' ? cfg.c1 : cfg.c1;
+  if (cfg.mirror) strokeWithHalo(dn, horizontalStroke(cfg.c2, cfg.edgeFade), cfg.thickness);
+  if (cfg.halo > 0) { ctx.strokeStyle = horizontalStroke(mix(cfg.bg, cfg.c1, cfg.haloStrength), cfg.edgeFade); ctx.lineWidth = cfg.thickness + cfg.halo * 2; ctx.stroke(up); }
+  ctx.strokeStyle = horizontalStroke(main, cfg.edgeFade); ctx.lineWidth = cfg.thickness; ctx.stroke(up);
+}
+
+let rot = 0;
+function drawRadial(L, dt) {
+  rot += cfg.rotate * dt * Math.PI / 180;
+  const n = L.length, N = cfg.symmetric ? n * 2 : n;
+  const lens = [], maxH = [], idx = [];
+  for (let j = 0; j < N; j++) { const i = cfg.symmetric ? (j < n ? j : 2 * n - 1 - j) : j; idx.push(i); lens.push(Math.max(0, L[i]) * cfg.maxLen); maxH.push(Math.min(cfg.maxLen, R - 4 - cfg.innerR)); }
+  const lensC = lens.map((v, j) => Math.min(v, maxH[j]));
+  if (prevPx.length !== N) prevPx = lensC.slice();
+  if (cfg.caps) moveCaps(lensC, prevPx, maxH, dt);
+  prevPx = lensC.slice();
+  const width = Math.max(1, cfg.barFill * 2 * Math.PI * (cfg.innerR + cfg.maxLen * 0.4) / N);
+  ctx.lineCap = 'butt';
+  for (let j = 0; j < N; j++) {
+    // start at the bottom (bass), go round both sides when symmetric
+    const a = Math.PI / 2 + (cfg.symmetric ? (j < n ? 1 : -1) * ((j < n ? j : 2 * n - 1 - j) + 0.5) * Math.PI / n : (j + 0.5) * 2 * Math.PI / N) + rot;
+    const ca = Math.cos(a), sa = Math.sin(a), r0 = cfg.innerR, r1 = r0 + lensC[j];
+    const u = n > 1 ? idx[j] / (n - 1) : 0;
+    const col = colorAt(u, lensC[j] / cfg.maxLen);
+    const p = new Path2D(); p.moveTo(R + ca * r0, R + sa * r0); p.lineTo(R + ca * Math.max(r1, r0 + 0.5), R + sa * Math.max(r1, r0 + 0.5));
+    if (cfg.halo > 0) { ctx.strokeStyle = col.startsWith('#') ? mix(cfg.bg, col, cfg.haloStrength) : col; ctx.lineWidth = width + cfg.halo * 2; ctx.stroke(p); }
+    ctx.strokeStyle = col; ctx.lineWidth = width; ctx.stroke(p);
+    if (cfg.caps) { const rc = r0 + caps[j].y + cfg.capGap; const q = new Path2D(); q.moveTo(R + ca * rc, R + sa * rc); q.lineTo(R + ca * (rc + cfg.capH), R + sa * (rc + cfg.capH)); ctx.strokeStyle = cfg.capColor; ctx.lineWidth = width; ctx.stroke(q); }
+  }
+}
+
+function drawRing(L, dt) {
+  rot += cfg.rotate * dt * Math.PI / 180;
+  const n = L.length, steps = 240, outer = new Path2D(), inner = new Path2D();
+  const at = th => { // band level at angle, symmetric around the vertical axis
+    let u = (((th - Math.PI / 2 - rot) / (2 * Math.PI)) % 1 + 1) % 1; // 0 at bottom
+    let pos = cfg.symmetric ? (u <= 0.5 ? u * 2 : (1 - u) * 2) * (n - 1) : u * n;
+    let i = Math.floor(pos), f = pos - i; const i0 = ((i % n) + n) % n, i1 = cfg.symmetric ? Math.min(n - 1, i0 + 1) : (i0 + 1) % n;
+    f = (1 - Math.cos(f * Math.PI)) / 2; return Math.max(0, L[i0] * (1 - f) + L[i1] * f);
+  };
+  for (let s = 0; s <= steps; s++) {
+    const th = s / steps * Math.PI * 2, v = at(th), c = Math.cos(th), si = Math.sin(th);
+    const ro = cfg.ringR + v * cfg.ringAmp, ri = Math.max(2, cfg.ringR - v * cfg.ringAmp * 0.6);
+    s ? outer.lineTo(R + c * ro, R + si * ro) : outer.moveTo(R + c * ro, R + si * ro);
+    s ? inner.lineTo(R + c * ri, R + si * ri) : inner.moveTo(R + c * ri, R + si * ri);
+  }
+  if (cfg.ringFill) { const f = new Path2D(outer); f.addPath(inner); ctx.fillStyle = cfg.fillTop; ctx.globalAlpha = 0.45; ctx.fill(f, 'evenodd'); ctx.globalAlpha = 1; }
+  ctx.lineJoin = 'round';
+  const col = cfg.gradient === 'hue' ? colorAt(0, 1) : cfg.c1;
+  if (cfg.ringInner) strokeWithHalo(inner, cfg.c2, Math.max(1, cfg.thickness - 1));
+  strokeWithHalo(outer, col, cfg.thickness);
+}
+
+let scopeAgc = 0.3;
+function drawScope() {
+  let data;
+  if (mode === 'sim' || paused || !analyser) data = paused ? new Float32Array(cfg.fftSize) : simWave(cfg.fftSize);
+  else { if (analyser.fftSize !== cfg.fftSize) setFft(); analyser.getFloatTimeDomainData(timeBuf); data = timeBuf; }
+  const N = data.length; let start = 0;
+  for (let i = 1; i < N / 2; i++) if (data[i - 1] < 0 && data[i] >= 0) { start = i; break; } // rising-edge trigger
+  const step = Math.max(1, Math.floor((N / 2) / W));
+  let peak = 0; for (let i = 0; i < N; i++) peak = Math.max(peak, Math.abs(data[i]));
+  scopeAgc += (Math.max(peak, 0.02) - scopeAgc) * 0.05;
+  const p = new Path2D(); let yPrev = 0;
+  for (let x = 0; x < W; x++) {
+    const s = data[Math.min(N - 1, start + x * step)] / scopeAgc;
+    yPrev = x ? yPrev * cfg.scopeSmooth + s * (1 - cfg.scopeSmooth) : s;
+    const a = cfg.amplitude * (cfg.edgeFade ? siri(x) : 1);
+    const y = cfg.lineY - yPrev * a; x ? p.lineTo(x, y) : p.moveTo(x, y);
+  }
+  ctx.lineJoin = 'round';
+  if (cfg.halo > 0) { ctx.strokeStyle = horizontalStroke(mix(cfg.bg, cfg.c1, cfg.haloStrength), cfg.edgeFade); ctx.lineWidth = cfg.thickness + cfg.halo * 2; ctx.stroke(p); }
+  ctx.strokeStyle = horizontalStroke(cfg.c1, cfg.edgeFade); ctx.lineWidth = cfg.thickness; ctx.stroke(p);
+}
+
+/* ======================= frame loop ======================= */
+function devicePeriodMs() {
+  const push = 14 + 960 / cfg.spiMHz;          // fitted to the measured 38 ms @40 MHz and 26 ms @80 MHz
+  return Math.max(1000 / cfg.fpsCap, push + 10); // + DspTask delay
+}
+function quantize565() {
+  const img = ctx.getImageData(0, 0, W, W), d = img.data;
+  for (let i = 0; i < d.length; i += 4) { const r = d[i] & 0xF8, g = d[i + 1] & 0xFC, b = d[i + 2] & 0xF8; d[i] = r | r >> 5; d[i + 1] = g | g >> 6; d[i + 2] = b | b >> 5; }
+  ctx.putImageData(img, 0, 0);
+}
+let last = performance.now(), acc = 0, fpsFrames = 0, fpsT = 0, avgShown = 0, cycleT = 0;
+function frame(now) {
+  const real = Math.min(0.25, (now - last) / 1000); last = now;
+  const period = cfg.simulateDevice ? devicePeriodMs() / 1000 : 0;
+  acc += real;
+  if (!cfg.simulateDevice || acc >= period) {
+    const dt = cfg.simulateDevice ? Math.min(acc, 0.25) : real; acc = 0;
+    render(dt); fpsFrames++;
+  }
+  fpsT += real;
+  if (fpsT >= 0.5) { document.getElementById('rFps').textContent = (fpsFrames / fpsT).toFixed(1); fpsFrames = 0; fpsT = 0;
+    document.getElementById('rDev').textContent = (1000 / devicePeriodMs()).toFixed(1) + ' fps';
+    document.getElementById('rLvl').textContent = avgShown.toFixed(2); }
+  if (cfg.cycle > 0) { cycleT += real; if (cycleT >= cfg.cycle) { cycleT = 0; nextPreset(); } }
+  requestAnimationFrame(frame);
+}
+function render(dt) {
+  hueDrift = (hueDrift + cfg.hueSpeed * dt + 360) % 360;
+  const raw = computeBands(dt);
+  avgShown = raw.reduce((a, b) => a + b, 0) / raw.length;
+  const L = moveLevels(shape(raw), dt);
+  // clear or fade (trails)
+  ctx.globalAlpha = cfg.trail > 0 ? 1 - cfg.trail : 1; ctx.fillStyle = cfg.bg; ctx.fillRect(0, 0, W, W); ctx.globalAlpha = 1;
+  switch (cfg.type) {
+    case 'bars': drawBars(L, dt); break;
+    case 'line': drawLine(L); break;
+    case 'radial': drawRadial(L, dt); break;
+    case 'ring': drawRing(L, dt); break;
+    case 'scope': drawScope(); break;
+  }
+  if (cfg.rgb565) quantize565();
+}
+
+/* ======================= UI ======================= */
+const $ = id => document.getElementById(id);
+const fmt = (v, step) => { if (typeof v !== 'number') return String(v); const d = step < 0.01 ? 3 : step < 0.1 ? 2 : step < 1 ? 2 : 0; return v.toFixed(d); };
+const visible = (c, sec) => {
+  if (sec.show && !sec.show.includes(cfg.type)) return false;
+  if (!c.show) return true;
+  return typeof c.show === 'function' ? c.show(cfg) : c.show.includes(cfg.type);
+};
+function fwTag(c) {
+  const t = TYPES.find(t => t.id === cfg.type);
+  const inFw = c.fw === 1 || (c.fw === cfg.type) || (c.fw === 'line' && cfg.type === 'line') || (c.fw === 'bars' && cfg.type === 'bars');
+  return (inFw && t.fw) ? '<span class="tag fw" title="Already a firmware setting">FW</span>' : '<span class="tag new" title="Would need porting to the firmware">NEW</span>';
+}
+function buildTypes() {
+  $('types').innerHTML = TYPES.map(t => `<button class="type" data-type="${t.id}" aria-pressed="${cfg.type === t.id}"><b>${t.name} ${t.fw ? '<span class="tag fw">FW</span>' : '<span class="tag new">NEW</span>'}</b><small>${t.desc}</small></button>`).join('');
+  $('types').querySelectorAll('.type').forEach(b => b.onclick = () => { cfg.type = b.dataset.type; prevPx = []; caps = []; buildAll(); });
+}
+const openSecs = new Set(['spectrum', 'motion', 'shape', 'color']);
+function buildSections() {
+  const host = $('sections'); host.innerHTML = '';
+  for (const sec of SECTIONS) {
+    if (sec.show && !sec.show.includes(cfg.type)) continue;
+    const d = document.createElement('details'); d.className = 'sec'; d.open = openSecs.has(sec.id);
+    d.ontoggle = () => d.open ? openSecs.add(sec.id) : openSecs.delete(sec.id);
+    d.innerHTML = `<summary><h2>${sec.title}</h2><span>${sec.note}</span></summary><div class="ctrls"></div>`;
+    const box = d.querySelector('.ctrls');
+    for (const c of sec.ctrls) {
+      if (!visible(c, sec)) continue;
+      const id = 'c_' + c.k, v = cfg[c.k], el = document.createElement('div'); el.className = 'ctl';
+      let input;
+      if (c.type === 'select') input = `<select id="${id}">${c.opts.map(o => `<option value="${o}" ${String(o) === String(v) ? 'selected' : ''}>${o}</option>`).join('')}</select>`;
+      else if (c.type === 'color') input = `<input type="color" id="${id}" value="${v}">`;
+      else if (c.type === 'bool') input = `<input type="checkbox" id="${id}" ${v ? 'checked' : ''}>`;
+      else input = `<span class="val" id="${id}_v">${fmt(v, c.step)}</span><input type="range" id="${id}" min="${c.min}" max="${c.max}" step="${c.step}" value="${v}">`;
+      const right = c.type === 'color' ? `<span class="val" id="${id}_v">${hex565(v)}</span>` : '';
+      el.innerHTML = `<label for="${id}">${c.label} ${fwTag(c)}</label>${c.type === 'color' ? `<span style="display:flex;gap:8px;align-items:center">${right}${input}</span>` : input}${c.help ? `<div class="help">${c.help}</div>` : ''}`;
+      box.appendChild(el);
+      const inp = el.querySelector('#' + id);
+      inp.addEventListener('input', () => {
+        let nv = c.type === 'bool' ? inp.checked : c.type === 'color' ? inp.value : c.type === 'select' ? (typeof DEFAULTS[c.k] === 'number' ? Number(inp.value) : inp.value) : Number(inp.value);
+        cfg[c.k] = nv;
+        const vEl = el.querySelector('#' + id + '_v'); if (vEl) vEl.textContent = c.type === 'color' ? hex565(nv) : fmt(nv, c.step);
+        if (c.k === 'fftSize') setFft();
+        if (['bands', 'spanW', 'gap', 'symmetric'].includes(c.k)) { prevPx = []; caps = []; }
+        if (c.type === 'select' || c.type === 'bool' || ['halo', 'gradient'].includes(c.k)) buildSections();
+        updateExport();
+      });
+    }
+    if (box.children.length) host.appendChild(d);
+  }
+}
+function allPresets() { return { ...BUILTIN, ...userPresets }; }
+function buildChips() {
+  const names = Object.keys(allPresets());
+  $('presetChips').innerHTML = names.map(n => `<button class="chip" data-p="${encodeURIComponent(n)}" aria-pressed="${n === activePreset}">${n}${userPresets[n] ? ` <span class="x" data-del="${encodeURIComponent(n)}" title="Delete">×</span>` : ''}</button>`).join('');
+  $('presetChips').querySelectorAll('.chip').forEach(b => b.onclick = e => {
+    const del = e.target.dataset.del;
+    if (del) { delete userPresets[decodeURIComponent(del)]; persist(); buildChips(); toast('Preset deleted'); e.stopPropagation(); return; }
+    loadPreset(decodeURIComponent(b.dataset.p));
+  });
+}
+function loadPreset(name) {
+  const p = allPresets()[name]; if (!p) return;
+  activePreset = name; cfg = { ...DEFAULTS, ...p }; prevPx = []; caps = []; lvl = []; vel = []; setFft(); buildAll();
+}
+function nextPreset() { const names = Object.keys(allPresets()); loadPreset(names[(names.indexOf(activePreset) + 1) % names.length]); }
+function persist() { try { localStorage.setItem('vcs.presets', JSON.stringify(userPresets)); } catch (e) {} }
+function diffFromDefaults() { const o = {}; for (const k in cfg) if (cfg[k] !== DEFAULTS[k] || k === 'type') o[k] = cfg[k]; return o; }
+function toast(t) { $('toast').textContent = t; clearTimeout(toast.h); toast.h = setTimeout(() => $('toast').textContent = '', 2200); }
+
+/* ---- export ---- */
+let exMode = 'cpp';
+const f = v => (Math.round(v * 1000) / 1000).toString().replace(/^(-?\d+)$/, '$1.0') + 'f';
+function cppExport() {
+  const t = TYPES.find(t => t.id === cfg.type), name = (activePreset || 'mine').replace(/[^a-z0-9]+/gi, '_').replace(/_+$/, '').toLowerCase() || 'mine';
+  const L = [];
+  L.push('// ===== myoptions.h  (shared by all views) =====');
+  L.push(`#define VIS_BANDS           ${cfg.bands}`);
+  L.push(`#define VIS_FFT_SIZE        ${cfg.fftSize}`);
+  L.push(`#define VIS_FMIN            ${f(cfg.fMin)}`);
+  L.push(`#define VIS_FMAX            ${f(cfg.fMax)}`);
+  L.push(`#define VIS_TILT_DB_OCT     ${f(cfg.tilt)}`);
+  L.push(`#define VIS_TARGET_LEVEL    ${f(cfg.target)}`);
+  L.push(`#define VIS_RANGE_DB        ${f(cfg.range)}`);
+  L.push(`#define VIS_AGC_SPEED       ${f(cfg.agc)}`);
+  L.push(`#define VISUAL_FPS          ${cfg.fpsCap}`);
+  L.push(`#define VIS_SPI_HZ          ${cfg.spiMHz}000000`);
+  L.push(`#define VIS_BG_COLOR        ${hex565(cfg.bg)}    // ${cfg.bg}`);
+  L.push(`#define VIS_BAR_TOP_COLOR   ${hex565(cfg.c1)}    // ${cfg.c1}`);
+  L.push(`#define VIS_BAR_BOT_COLOR   ${hex565(cfg.c2)}    // ${cfg.c2}`);
+  L.push(`#define VIS_CAP_COLOR       ${hex565(cfg.capColor)}    // ${cfg.capColor}`);
+  if (cfg.cycle > 0) L.push(`#define VISUAL_CYCLE_S      ${cfg.cycle}`);
+  L.push('');
+  const todo = [];
+  if (cfg.type === 'bars') {
+    L.push('// ===== ViewManager.cpp: add a view with this config =====');
+    L.push(`static BarsConfig ${name}Cfg() {`);
+    L.push(`  BarsConfig c; c.label = "${name}";`);
+    L.push(`  c.gap = ${cfg.gap}; c.spanW = ${cfg.spanW}; c.maskMargin = ${cfg.maskMargin};`);
+    L.push(`  c.capH = ${cfg.capH}; c.capGap = ${cfg.capGap};`);
+    L.push(`  c.attackTau = ${f(cfg.attackTau)}; c.releaseSpd = ${f(cfg.release * 228)};   // px/s`);
+    L.push(`  c.capHold = ${f(cfg.capHold)}; c.gravity = ${f(cfg.gravity)};`);
+    L.push(`  c.kickVel = ${f(cfg.kickVel)}; c.kickGain = ${f(cfg.kickGain)}; c.kickCooldown = ${f(cfg.kickCooldown)};`);
+    L.push('  return c;');
+    L.push('}');
+    if (!cfg.caps) todo.push('hide tips (caps = false)');
+    if (cfg.barStyle !== 'solid') todo.push(`tower style "${cfg.barStyle}"`);
+    if (cfg.floor !== 'chord') todo.push('flat floor');
+    if (cfg.motion === 'spring') todo.push('spring motion for bars');
+    if (cfg.gamma !== 1 || cfg.softLimit > 0 || cfg.blur > 0) todo.push('gamma / soft limit / blur for bars');
+  } else if (cfg.type === 'line') {
+    L.push('// ===== ViewManager.cpp: add a view with this config =====');
+    L.push(`static LineConfig ${name}Cfg() {`);
+    L.push(`  LineConfig c; c.label = "${name}";`);
+    L.push(`  c.thickness = ${cfg.thickness}; c.baseY = ${cfg.lineY}; c.amplitude = ${cfg.amplitude};`);
+    L.push(`  c.mirror = ${cfg.mirror}; c.edgeFade = ${cfg.edgeFade}; c.roundMask = ${cfg.roundMask}; c.taper = ${cfg.taper};`);
+    L.push(`  c.blur = ${f(cfg.blur)}; c.blurPasses = ${cfg.blurPasses}; c.gamma = ${f(cfg.gamma)}; c.softLimit = ${f(cfg.softLimit)};`);
+    if (cfg.motion === 'spring') L.push(`  c.spring = true; c.springHz = ${f(cfg.springHz)}; c.damping = ${f(cfg.damping)};`);
+    else L.push(`  c.spring = false; c.attackTau = ${f(cfg.attackTau)}; c.releaseRate = ${f(cfg.release)};`);
+    L.push('  return c;');
+    L.push('}');
+    if (cfg.fill) todo.push('fill below the line');
+  } else {
+    L.push(`// The "${t.name}" view isn't in the firmware yet. Ask Claude to port it and paste the JSON from the JSON tab.`);
+  }
+  if (cfg.gradient !== 'height' && cfg.type === 'bars' || (cfg.gradient !== 'solid' && cfg.gradient !== 'height' && cfg.type !== 'bars')) todo.push(`color mode "${cfg.gradient}"`);
+  if (cfg.trail > 0) todo.push('trails');
+  if (cfg.halo > 0) todo.push('halo');
+  if (todo.length) { L.push(''); L.push('// Not in the firmware yet (ask Claude to port it): ' + todo.join(', ')); }
+  return L.join('\n');
+}
+function updateExport() { $('exportText').value = exMode === 'cpp' ? cppExport() : JSON.stringify({ name: activePreset, ...diffFromDefaults() }, null, 2); }
+function buildAll() { buildTypes(); buildSections(); buildChips(); updateExport(); }
+
+/* ---- source buttons ---- */
+function setSource(m) {
+  mode = m; paused = false; $('playBtn').textContent = 'Pause';
+  ['srcSim', 'srcDemo', 'srcFile', 'srcStream'].forEach(id => $(id).setAttribute('aria-pressed', 'false'));
+  $({ sim: 'srcSim', demo: 'srcDemo', file: 'srcFile', stream: 'srcStream' }[m]).setAttribute('aria-pressed', 'true');
+  if (m !== 'demo') stopDemo();
+  if (m !== 'file' && audioEl) audioEl.pause();
+  if (m !== 'stream' && streamEl) { streamEl.pause(); streamEl.removeAttribute('src'); streamEl.load(); }
+  avgDb = null;
+  $('srcHint').textContent = m === 'sim' ? 'The simulated source is silent. It fakes kick, snare, hats, bass and melody straight in the band domain. For real dynamics, load an MP3 of what you listen to.'
+    : m === 'demo' ? 'Demo beat: a small 122 BPM synth groove made in your browser (kick, snare, hats, bass, pads).'
+    : m === 'stream' ? 'Connecting to the stream…'
+    : 'Playing your file through the same band analysis the radio uses.';
+}
+function startStream() {
+  ensureAudio(); setFft(); actx.resume();
+  if (!streamEl) {
+    streamEl = new Audio(); streamEl.crossOrigin = 'anonymous'; streamEl.preload = 'none';
+    streamSrc = actx.createMediaElementSource(streamEl); streamSrc.connect(master);
+    streamEl.addEventListener('playing', () => { if (mode === 'stream') $('srcHint').textContent = 'Live: playing the radio stream through the same band analysis the radio uses.'; });
+    streamEl.addEventListener('error', () => { if (mode === 'stream') $('srcHint').textContent =
+      'The stream did not load. In the hosted page the sandbox blocks outside audio. Download or open tools/visualizer-lab.html from your disk and it plays (Flashback FM allows browser analysis). Also check the URL.'; });
+  }
+  streamEl.src = $('streamUrl').value.trim();
+  streamEl.play().catch(() => {});
+}
+$('srcSim').onclick = () => setSource('sim');
+$('srcStream').onclick = () => { setSource('stream'); startStream(); };
+$('streamUrl').addEventListener('keydown', e => { if (e.key === 'Enter') { setSource('stream'); startStream(); } });
+$('srcDemo').onclick = () => { setSource('demo'); startDemo(); };
+$('fileIn').onchange = e => {
+  const file = e.target.files[0]; if (!file) return;
+  ensureAudio(); setFft(); actx.resume();
+  if (!audioEl) { audioEl = new Audio(); audioEl.loop = true; mediaSrc = actx.createMediaElementSource(audioEl); mediaSrc.connect(master); }
+  audioEl.src = URL.createObjectURL(file);
+  setSource('file'); audioEl.play().catch(() => toast('Press Play to start the file'));
+  $('srcHint').textContent = 'Playing "' + file.name + '" through the same band analysis the radio uses.';
+};
+$('playBtn').onclick = () => {
+  paused = !paused; $('playBtn').textContent = paused ? 'Play' : 'Pause';
+  if (mode === 'demo') paused ? stopDemo() : startDemo();
+  if (mode === 'file' && audioEl) paused ? audioEl.pause() : audioEl.play();
+  if (mode === 'stream') paused ? streamEl && streamEl.pause() : startStream();   // reconnect = live edge
+};
+$('resetBtn').onclick = () => loadPreset(activePreset);
+$('savePreset').onclick = () => {
+  const n = $('presetName').value.trim(); if (!n) { toast('Type a name first'); $('presetName').focus(); return; }
+  userPresets[n] = diffFromDefaults(); persist(); activePreset = n; buildChips(); updateExport(); toast('Saved "' + n + '" in this browser'); $('presetName').value = '';
+};
+$('surprise').onclick = () => {
+  const r = (a, b, s = 0.01) => Math.round((a + Math.random() * (b - a)) / s) * s, pick = a => a[Math.floor(Math.random() * a.length)];
+  const hue = Math.random() * 360, h2 = (hue + r(20, 140, 1)) % 360;
+  const hsl = (h, s, l) => { const c = document.createElement('canvas').getContext('2d'); c.fillStyle = `hsl(${h} ${s}% ${l}%)`; return c.fillStyle; };
+  cfg = { ...cfg, type: pick(['bars', 'line', 'line', 'radial', 'ring', 'scope']), bands: Math.round(r(12, 40, 1)), motion: pick(['attack', 'spring']),
+    attackTau: r(0.02, 0.15), release: r(0.2, 1.2, 0.05), springHz: r(1.5, 6, 0.1), damping: r(0.35, 0.9, 0.05),
+    blur: r(0, 0.7, 0.05), blurPasses: Math.round(r(1, 3, 1)), gamma: r(0.7, 1.3, 0.05), softLimit: pick([0, 0, 0.6, 0.75]),
+    c1: hsl(hue, 85, 70), c2: hsl(h2, 70, 42), capColor: hsl(hue, 90, 88), gradient: pick(['solid', 'height', 'band', 'hue']),
+    trail: pick([0, 0, 0.4, 0.6]), halo: pick([0, 0, 2, 4]), mirror: Math.random() < 0.6, edgeFade: Math.random() < 0.5,
+    barStyle: pick(['solid', 'solid', 'blocks', 'dots']), symmetric: Math.random() < 0.7, rotate: pick([0, 0, 10, -15]), ringFill: Math.random() < 0.4 };
+  prevPx = []; caps = []; activePreset = ''; buildAll(); toast('Random look. Save it if you like it.');
+};
+$('exCpp').onclick = () => { exMode = 'cpp'; $('exCpp').setAttribute('aria-pressed', 'true'); $('exJson').setAttribute('aria-pressed', 'false'); updateExport(); };
+$('exJson').onclick = () => { exMode = 'json'; $('exJson').setAttribute('aria-pressed', 'true'); $('exCpp').setAttribute('aria-pressed', 'false'); updateExport(); };
+$('copyBtn').onclick = () => {
+  const t = $('exportText');
+  navigator.clipboard.writeText(t.value).then(() => toast('Copied'), () => { t.focus(); t.select(); toast('Select-all done. Press Cmd+C to copy.'); });
+};
+$('applyJson').onclick = () => {
+  try { const o = JSON.parse($('exportText').value); const { name, ...rest } = o; cfg = { ...DEFAULTS, ...rest }; activePreset = name || ''; prevPx = []; caps = []; setFft(); buildAll(); toast('Applied'); }
+  catch (e) { toast('That is not valid JSON. Switch to the JSON tab, paste a look, then apply.'); }
+};
+
+loadPreset('bars (fw)');
+requestAnimationFrame(frame);
+})();
+</script>

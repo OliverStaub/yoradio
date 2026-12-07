@@ -17,6 +17,11 @@
 #define TFT_DC            9                 /*  -> DC  (J1-15) */
 #define TFT_RST           14                /*  -> RST (J1-20) */
 
+/*  Custom views (src/visual, defaults + all tunables in src/visual/visualconfig.h).
+    true = our full-screen spectrum bars replace yoRadio's player page. */
+#define VISUAL_PLAYER     true
+#define VIS_AGC_SPEED     0.016f            /*  tuned in tools/visualizer-lab.html */
+
 /*  I2S DAC (PCM5102)  */
 #define I2S_DOUT          6                 /*  -> DAC DIN  (J1-6) */
 #define I2S_BCLK          4                 /*  -> DAC BCK  (J1-4) */

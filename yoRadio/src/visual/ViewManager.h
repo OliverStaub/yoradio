@@ -1,0 +1,38 @@
+#ifndef visual_viewmanager_h
+#define visual_viewmanager_h
+#include "View.h"
+#include "Spectrum.h"
+#include "visualconfig.h"
+
+namespace visual {
+
+/*  Owns the canvas, the spectrum and the registered views.
+    tick() runs on the display task; everything here is core 0 only. */
+class ViewManager {
+  public:
+    static constexpr uint8_t MAX_VIEWS = 8;
+    void begin();
+    uint8_t add(View* v);                 // returns the view index
+    void show(uint8_t idx);
+    void next();
+    uint8_t current() const { return _cur; }
+    uint8_t count() const { return _count; }
+    void invalidate() { _fullRedraw = true; }   // repaint the whole screen next tick
+    void tick();
+  private:
+    View*    _views[MAX_VIEWS] = {};
+    uint8_t  _count = 0, _cur = 0;
+    bool     _begun = false, _fullRedraw = true, _viewStarted = false;
+    Canvas*  _canvas = nullptr;
+    ViewArea _area {0, 0, 0, 0};
+    bool     _startView(View* v);
+    Spectrum _spectrum;
+    float    _bands[VIS_BANDS_MAX] = {};
+    uint32_t _lastFrameMs = 0, _lastAudioMs = 0, _shownMs = 0;
+    uint32_t _statFrames = 0, _statBusyUs = 0, _statStartMs = 0;
+};
+
+extern ViewManager views;
+
+}
+#endif

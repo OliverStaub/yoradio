@@ -18,6 +18,7 @@ class VuWidget;
 class NumWidget;
 class ClockWidget;
 class TextWidget;
+class VisualWidget;
     
 class Display {
   public:
@@ -57,6 +58,7 @@ class Display {
     ClockWidget *_clock;
     Page *_boot;
     TextWidget *_bootstring, *_volip, *_voltxt, *_rssi, *_bitrate;
+    VisualWidget *_visual = nullptr;   // custom views (src/visual), only with VISUAL_PLAYER
     bool _locked = false;
     uint8_t _bootStep;
     void _time(bool redraw = false);

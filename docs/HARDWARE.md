@@ -108,6 +108,31 @@ Use the **UART** USB-C port (CP210x bridge, GPIO43/44) for flashing and the seri
 - Board powered over USB (UART port). The DAC and the display take power from the board's 3V3 pins.
 - Don't feed 5V/3V3 pins while USB is plugged in (Espressif: power sources are mutually exclusive).
 
+## Custom views (`yoRadio/src/visual/`)
+
+Our own screens replace yoRadio's player page when `VISUAL_PLAYER true` (myoptions.h). VOL, playlist, dialogs and the screensaver still use yoRadio's pages and return to our view afterwards.
+
+```
+core 1 (audio)                         core 0 (DspTask, prio 2)
+decode ─► AudioTap ─► ring buffer ─► Spectrum (FFT) ─► ViewManager ─► View ─► Canvas ─► SPI
+         (never blocks)              (esp-dsp, log bands)  (fps cap)     (BarsView)
+```
+
+| File | Role |
+|------|------|
+| `visualconfig.h` | Every tunable (fps, FFT size, band count, colors, canvas area). Each value can be overridden in `myoptions.h` |
+| `AudioTap.cpp` | Implements the audio lib's weak hook `audio_process_extern`: mono → ring buffer. No locks. It overwrites the oldest samples |
+| `Spectrum.cpp` | Hann window → FFT → log-spaced bands → dB → 0..1. Auto gain keeps the average loudness at `VIS_TARGET_LEVEL` (the tap is before the volume, so the volume setting doesn't matter) |
+| `View.h` | The interface for a screen: `begin(area)`, `update(bands, n, dt)`, `draw(canvas)` |
+| `BarsView.cpp` | Turquoise towers. Tips are thrown off on hard hits and fall back under gravity. Physics is in `BarsConfig`. View `bars` |
+| `LineView.cpp` | Smooth line bumping up with the bands, options in `LineConfig` (amplitude, mirror, roundMask, taper, blur, smoothing). Views `wave` (flowing: spring-damper points, wide blur, soft-limited peaks, Siri-style edge fade), `free` (two lines, bar-like dynamics, ends free) and `free1` (same, one line). Options in `LineConfig` |
+| `ViewManager.cpp` | Registers the views, `show(i)` / `next()`, auto-switches every `VISUAL_CYCLE_S` s (0 = off), throttles the fps, pushes the canvas, logs `[visual] view -> ..` and `fps=.. ms/frame=..` |
+| `VisualWidget.h` | Adapter that plugs the manager into yoRadio's Page/Widget loop |
+
+**Try looks on the computer:** `tools/visualizer-lab.html` is a browser twin of the screen. It runs the same chain (bands → auto gain → physics), has sliders for every setting, and has an export with `myoptions.h` defines plus a `BarsConfig`/`LineConfig`. Open it from disk to analyse a live radio stream (Flashback FM allows it via CORS). In the hosted version the sandbox blocks outside audio.
+**Add a view:** subclass `visual::View`, create a static instance and `add()` it in `ViewManager::begin()`. Switch views with `visual::views.show(i)` or `next()` (for the knob later).
+**Audio stays first:** decoding runs alone on core 1. If the stats log shows slow frames or audio stutters, lower `VISUAL_FPS` or `VIS_FFT_SIZE` in `myoptions.h`.
+
 ## Build / flash (PlatformIO)
 
 `platformio.ini` env `esp32s3`: board `esp32-s3-devkitc-1`, `espressif32@6.9.0` (Arduino core 2.0.x), `memory_type = opi_opi`, `-DBOARD_HAS_PSRAM`, flash used as **16 MB** (`default_16MB.csv`, 6.25 MB app ×2 for OTA, SPIFFS for the web UI).
@@ -138,6 +163,17 @@ First boot: join Wi-Fi `yoRadioAP` (password `12345987`), open http://192.168.4.
 | 2026-11-29 | Added Radio Paradise FLAC (Ogg FLAC 44.1 kHz/16 bit, ~1 Mbit/s) as a lossless test | not yet flashed. Watch for stutter (buffer / `changeMaxBlockSize`) |
 | 2026-11-29 | Added 9 techno/EDM stations (MP3 192–320k, all checked with ffprobe) → 26 stations | not yet flashed |
 | 2026-12-06 | GC9A01 round display wired (GPIO9–12, 14). `DSP_MODEL DSP_GC9A01A` + `TFT_*` pins set, Adafruit GFX/BusIO added to `lib_deps` | `pio run` succeeds (flash 21 %, RAM 19.8 %). Not yet flashed |
+| 2026-12-06 | Custom view module `src/visual/` (FFT spectrum bars, turquoise, flying tips) replaces the player page (`VISUAL_PLAYER true`) | ✅ flashed, works. Towers ran too high |
+| 2026-12-06 | Auto gain now targets the average loudness (middle of the screen). Added solid `bars` view and `line` view. Views cycle every 60 s | `pio run` succeeds (flash 21.4 %, RAM 25 %). Not yet flashed |
+| 2026-12-06 | Calmer: slower rise/fall, tips thrown only on big jumps with a 4 s cooldown per tower. Bars use the whole disk (each tower spans the circle's chord). Line: single line, fill below, full width. Views pick their own canvas area (`View::area()`) | `pio run` succeeds (flash 21.4 %, RAM 25.4 %). Not yet flashed. Full-screen push ≈ 23 ms at 40 MHz SPI, check the fps log |
+| 2026-12-06 | Removed `blocks` view. `line` calmer (slower smoothing, neighbour blur, smaller travel). The earlier line is back as `wave`. Cycle: bars → line → wave | `pio run` succeeds. Not yet flashed |
+| 2026-12-06 | Views: bars → wave (first line version, exact original area) → single (one calm line) → line (calm line + fill). Cycle 20 s. Colors shifted to blue-turquoise (`VIS_*_COLOR`, fill colors now configurable too) | `pio run` succeeds. Not yet flashed |
+| 2026-12-06 | Lighter blue palette (`#7FD0FF` line/bars). `wave` (favourite) now full width: no end taper, amplitude limited only by the round glass (`roundMask`) | `pio run` succeeds. Not yet flashed |
+| 2026-12-06 | Removed `single` and `line` (fill) views. Line views now move like the bars: bigger (95 px) and slower (rise τ 0.06 s, linear fall 0.4/s, neighbour blur). New `free` view = `wave` without pinned ends. Cycle: bars → wave → free | `pio run` succeeds. Not yet flashed |
+| 2026-12-06 | `wave` reworked for flow (spring per point, 2× blur, gamma 0.8 + soft limit, edge fade instead of pinned ends). New `free1` (single free line). Display SPI raised to 80 MHz (`VIS_SPI_HZ`) | ✅ flashed. Measured 40 MHz: ~21 fps, 38 ms/frame (SPI push is the bottleneck, not the CPU). 80 MHz: 25–28 fps, 26–30 ms/frame. Check the picture for glitches |
+| 2026-12-07 | `wave` set to the look tuned in the visualizer lab: green #96D35F / #CCE8B5 (per-view colors), spring 1.4 Hz, y 117, swing 105, edge fade + round mask | `pio run` succeeds. Not yet flashed (board was not connected) |
+| 2026-12-07 | `wave` spring 1.8 Hz, `VIS_AGC_SPEED 0.016` (myoptions.h). `wave` is now the only registered view (others kept in code) | ✅ flashed, ~28 fps |
+| 2026-12-07 | `wave`: only the two line colors changed to oscilloscope phosphor green (#A8FFB4 line, #39E26A mirror). Motion, blur, background unchanged | ✅ flashed |
 
 ## Open questions / TODO
 - MU is driven by GPIO7 now, so whether the board pulls MU up on its own no longer matters.

@@ -12,6 +12,7 @@
 #include "../displays/dspcore.h"
 #include "../displays/widgets/widgets.h"
 #include "../displays/widgets/pages.h"
+#include "../visual/VisualWidget.h"
 #include "../displays/tools/l10n.h"
 
 Display display;
@@ -209,22 +210,31 @@ void Display::_buildPager(){
   if(_rssi)     _footer->addWidget( _rssi);
   if(_heapbar)  _footer->addWidget( _heapbar);
   
-  if(_metabackground) pages[PG_PLAYER]->addWidget( _metabackground);
-  pages[PG_PLAYER]->addWidget(_meta);
-  pages[PG_PLAYER]->addWidget(_title1);
-  if(_title2) pages[PG_PLAYER]->addWidget(_title2);
-  if(_weather) pages[PG_PLAYER]->addWidget(_weather);
+  // With VISUAL_PLAYER the stock player widgets go onto a page that is never shown
+  // (same state as when yoRadio shows another page), and our view owns PG_PLAYER.
+  #if VISUAL_PLAYER
+    Page *playerPage = new Page();
+    _visual = new VisualWidget();
+    pages[PG_PLAYER]->addWidget(_visual);
+  #else
+    Page *playerPage = pages[PG_PLAYER];
+  #endif
+  if(_metabackground) playerPage->addWidget( _metabackground);
+  playerPage->addWidget(_meta);
+  playerPage->addWidget(_title1);
+  if(_title2) playerPage->addWidget(_title2);
+  if(_weather) playerPage->addWidget(_weather);
   #if BITRATE_FULL
     _fullbitrate = new BitrateWidget(fullbitrateConf, config.theme.bitrate, config.theme.background);
-    pages[PG_PLAYER]->addWidget( _fullbitrate);
+    playerPage->addWidget( _fullbitrate);
   #else
     _bitrate = new TextWidget(bitrateConf, 30, false, config.theme.bitrate, config.theme.background);
-    pages[PG_PLAYER]->addWidget( _bitrate);
+    playerPage->addWidget( _bitrate);
   #endif
-  if(_vuwidget) pages[PG_PLAYER]->addWidget( _vuwidget);
-  pages[PG_PLAYER]->addWidget(_clock);
+  if(_vuwidget) playerPage->addWidget( _vuwidget);
+  playerPage->addWidget(_clock);
   pages[PG_SCREENSAVER]->addWidget(_clock);
-  pages[PG_PLAYER]->addPage(_footer);
+  playerPage->addPage(_footer);
 
   if(_metabackground) pages[PG_DIALOG]->addWidget( _metabackground);
   pages[PG_DIALOG]->addWidget(_meta);
