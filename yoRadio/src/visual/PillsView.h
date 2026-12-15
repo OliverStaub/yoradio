@@ -41,6 +41,7 @@ class PillsView : public View {
     PillsConfig _cfg;
     ViewArea    _area {0, 0, 0, 0};
     float       _lvl[MAXP] = {}, _vel[MAXP] = {};
+    uint8_t     _slots[MAXP] = {};       // screen slot per group, filled in begin()
 };
 
 }

@@ -40,5 +40,8 @@ class Tuner {
 
 extern Tuner tuner;
 
+// Finished play requests so far (any source, ok or failed). Cheap way to notice a new station.
+uint32_t stationChanges();
+
 }
 #endif

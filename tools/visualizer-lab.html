@@ -232,6 +232,8 @@ const DEFAULTS = {
   tConnectTau: 1.2, tConnectMax: 0.7, tConnectedLvl: 0.85, tHoldMs: 500, tFailMs: 1500, tSettleMs: 400,
   tText: '#a8ffb4', tLiquid: '#39e26a', tSurface: '#a8ffb4',
   simConnect: 1.2, simAudio: 0.4, simFail: false,
+  // liquid views (name / name+liquid / liquid)
+  liqName: true, liqLiquid: true, liqLevel: 0.25, liqArea: true, liqAmp: 60, liqEdgeFade: true, liqBreathe: 0, liqBreatheTau: 1.5,
   // device
   fpsCap: 30, simulateDevice: true, spiMHz: 80, rgb565: true, cycle: 0,
 };
@@ -241,6 +243,7 @@ const TYPES = [
   { id: 'line',   name: 'Line',       desc: 'Line, optional mirror', fw: true },
   { id: 'pills',  name: 'Pills',      desc: 'iOS-style 5 bars', fw: true },
   { id: 'tune',   name: 'Tune',       desc: 'Station change, glass fills', fw: true },
+  { id: 'liquid', name: 'Liquid',     desc: 'Name and/or liquid moving with the music', fw: true },
   { id: 'radial', name: 'Radial',     desc: 'Bars around the circle', fw: false },
   { id: 'ring',   name: 'Ring',       desc: 'Pulsing circle outline', fw: false },
   { id: 'scope',  name: 'Scope',      desc: 'Raw waveform', fw: false },
@@ -248,13 +251,16 @@ const TYPES = [
 
 // Built-in looks. The ones marked (fw) match the firmware views 1:1.
 const BUILTIN = {
-  'bars (fw)':  { type: 'bars' },
+  'bars (fw)':  { type: 'bars', c1: '#a8ffb4', c2: '#39e26a', capColor: '#a8ffb4' },
   'wave (fw)':  { type: 'line', edgeFade: true, roundMask: true, lineY: 117, amplitude: 105, motion: 'spring', springHz: 1.8, damping: 0.55, agc: 0.016,
                   blur: 0.6, blurPasses: 2, gamma: 0.8, softLimit: 0.6, c1: '#a8ffb4', c2: '#39e26a' },
-  'free (fw)':  { type: 'line', blur: 0.5 },
-  'free1 (fw)': { type: 'line', blur: 0.5, mirror: false },
+  'free':       { type: 'line', blur: 0.5 },
+  'free1':      { type: 'line', blur: 0.5, mirror: false },
   'pills (fw)': { type: 'pills', motion: 'spring', springHz: 3.5, damping: 0.45, gamma: 0.9, agc: 0.016, c1: '#a8ffb4', c2: '#39e26a' },
   'tune (fw)':  { type: 'tune' },
+  'name (fw)':  { type: 'liquid', liqLiquid: false },
+  'name+liquid (fw)': { type: 'liquid', motion: 'spring', springHz: 1.8, damping: 0.55, blur: 0.6, blurPasses: 2, gamma: 0.8, softLimit: 0.6, agc: 0.016 },
+  'liquid (fw)': { type: 'liquid', liqName: false, liqLevel: 0.4, liqAmp: 80, motion: 'spring', springHz: 1.8, damping: 0.55, blur: 0.6, blurPasses: 2, gamma: 0.8, softLimit: 0.6, agc: 0.016 },
   'halo ring':  { type: 'ring', motion: 'spring', springHz: 2.5, damping: 0.5, blur: 0.6, blurPasses: 2, halo: 3, haloStrength: 0.3,
                   trail: 0.55, c1: '#9fdcff', c2: '#3a6fd8', ringFill: true },
   'sunburst':   { type: 'radial', bands: 32, gradient: 'band', c1: '#7fd0ff', c2: '#8f7bff', trail: 0.35, caps: true },
@@ -265,8 +271,9 @@ const BUILTIN = {
 };
 
 /* Control schema. `fw` = already a firmware setting, `new` = would need porting. `show` limits a control to some view types. */
-const ALL = ['bars','line','radial','ring','scope','pills','tune'];
+const ALL = ['bars','line','radial','ring','scope','pills','tune','liquid'];
 const notTune = ALL.filter(t => t !== 'tune');
+const notGlass = ALL.filter(t => t !== 'tune' && t !== 'liquid');
 const SECTIONS = [
   { id: 'spectrum', title: 'Spectrum', note: 'how sound becomes 0..1 levels', show: notTune, ctrls: [
     { k: 'bands', label: 'Bands / towers', min: 6, max: 64, step: 1, fw: 1, help: 'More bands give finer detail and a busier picture.' },
@@ -277,17 +284,17 @@ const SECTIONS = [
     { k: 'target', label: 'Average height', min: 0.1, max: 0.8, step: 0.01, fw: 1, help: 'Where an average band sits. 0.5 is the middle.' },
     { k: 'range', label: 'Dynamic range dB', min: 10, max: 60, step: 1, fw: 1, help: 'Higher is calmer with smaller differences. Lower is punchier.' },
     { k: 'agc', label: 'Auto gain speed', min: 0.002, max: 0.1, step: 0.002, fw: 1 },
-    { k: 'gamma', label: 'Gamma', min: 0.4, max: 2, step: 0.05, fw: ['line', 'pills'], help: 'Below 1 lifts quiet parts and flattens peaks. Above 1 gives spikier peaks.' },
-    { k: 'softLimit', label: 'Soft limit (flat tops)', min: 0, max: 0.95, step: 0.05, fw: ['line', 'pills'], help: '0 is off. Peaks above this level get squashed.' },
-    { k: 'blur', label: 'Neighbour blur', min: 0, max: 1, step: 0.05, fw: 'line', show: m => m.type !== 'pills', help: 'Blends each band with its neighbours for a smoother shape.' },
-    { k: 'blurPasses', label: 'Blur passes', min: 1, max: 4, step: 1, fw: 'line', show: m => m.type !== 'pills' },
+    { k: 'gamma', label: 'Gamma', min: 0.4, max: 2, step: 0.05, fw: ['line', 'pills', 'liquid'], help: 'Below 1 lifts quiet parts and flattens peaks. Above 1 gives spikier peaks.' },
+    { k: 'softLimit', label: 'Soft limit (flat tops)', min: 0, max: 0.95, step: 0.05, fw: ['line', 'pills', 'liquid'], help: '0 is off. Peaks above this level get squashed.' },
+    { k: 'blur', label: 'Neighbour blur', min: 0, max: 1, step: 0.05, fw: ['line', 'liquid'], show: m => m.type !== 'pills', help: 'Blends each band with its neighbours for a smoother shape.' },
+    { k: 'blurPasses', label: 'Blur passes', min: 1, max: 4, step: 1, fw: ['line', 'liquid'], show: m => m.type !== 'pills' },
   ]},
   { id: 'motion', title: 'Motion', note: 'how fast things move', show: notTune, ctrls: [
     { k: 'motion', label: 'Motion model', type: 'select', opts: ['attack', 'spring'], fw: 1, help: 'With attack, values rise fast and fall at a steady rate, like the bars. Spring flows and slightly overshoots.' },
     { k: 'attackTau', label: 'Rise time s', min: 0.005, max: 0.4, step: 0.005, fw: 1, show: m => m.motion === 'attack' },
     { k: 'release', label: 'Fall speed (heights/s)', min: 0.05, max: 3, step: 0.05, fw: 1, show: m => m.motion === 'attack' },
-    { k: 'springHz', label: 'Spring speed Hz', min: 0.5, max: 10, step: 0.1, fw: ['line', 'pills'], show: m => m.motion === 'spring' },
-    { k: 'damping', label: 'Damping', min: 0.15, max: 1.5, step: 0.05, fw: ['line', 'pills'], show: m => m.motion === 'spring', help: 'Below 1 is bouncy and flowing. 1 settles without overshoot.' },
+    { k: 'springHz', label: 'Spring speed Hz', min: 0.5, max: 10, step: 0.1, fw: ['line', 'pills', 'liquid'], show: m => m.motion === 'spring' },
+    { k: 'damping', label: 'Damping', min: 0.15, max: 1.5, step: 0.05, fw: ['line', 'pills', 'liquid'], show: m => m.motion === 'spring', help: 'Below 1 is bouncy and flowing. 1 settles without overshoot.' },
   ]},
   { id: 'tips', title: 'Tips', note: 'the caps that fly off', show: ['bars','radial'], ctrls: [
     { k: 'caps', label: 'Show tips', type: 'bool', fw: 'bars' },
@@ -332,6 +339,22 @@ const SECTIONS = [
     { k: 'simAudio', label: 'Sim: time to first audio s', min: 0, max: 3, step: 0.1, fw: 'sim' },
     { k: 'simFail', label: 'Sim: station fails', type: 'bool', fw: 'sim' },
   ]},
+  { id: 'liquid', title: 'Liquid', note: 'the tune glass, moving with the music', show: ['liquid'], ctrls: [
+    { k: 'liqName', label: 'Show station name', type: 'bool', fw: 'liquid', help: 'The name of the playing station (in the lab: the last station tuned with the Tune type).' },
+    { k: 'liqLiquid', label: 'Show liquid', type: 'bool', fw: 'liquid' },
+    { k: 'liqLevel', label: 'Resting level', min: 0, max: 0.9, step: 0.01, fw: 'liquid' },
+    { k: 'liqArea', label: 'Level = share of the area', type: 'bool', fw: 'liquid' },
+    { k: 'liqAmp', label: 'Music swing px', min: 0, max: 160, step: 1, fw: 'liquid', help: 'How far the surface rises at full band level.' },
+    { k: 'liqEdgeFade', label: 'Calmer at the sides', type: 'bool', fw: 'liquid', help: 'Bell shape like the wave view: the bumps fade out towards the edges.' },
+    { k: 'liqBreathe', label: 'Breathe px', min: 0, max: 80, step: 1, fw: 'liquid', help: 'Loud passages lift the whole level, quiet ones lower it. 0 is off.' },
+    { k: 'liqBreatheTau', label: 'Breathe smoothing s', min: 0.2, max: 6, step: 0.1, fw: 'liquid', show: m => m.liqBreathe > 0 },
+    { k: 'tWaveAmp', label: 'Surface wobble px', min: 0, max: 15, step: 0.5, fw: 'liquid' },
+    { k: 'tWaveLen', label: 'Wobble length px', min: 20, max: 240, step: 5, fw: 'liquid' },
+    { k: 'tWaveSpeed', label: 'Wobble speed Hz', min: 0, max: 3, step: 0.05, fw: 'liquid' },
+    { k: 'tSurfaceH', label: 'Surface line px', min: 0, max: 6, step: 1, fw: 'liquid' },
+    { k: 'tMargin', label: 'Text margin px', min: 0, max: 50, step: 1, fw: 'liquid' },
+    { k: 'tTextY', label: 'Text offset y', min: -60, max: 60, step: 1, fw: 'liquid' },
+  ]},
   { id: 'shape', title: 'Shape', note: 'geometry of the view', show: ['bars','line','radial','ring','scope'], ctrls: [
     { k: 'barStyle', label: 'Tower style', type: 'select', opts: ['solid', 'blocks', 'dots'], fw: 'new', show: ['bars'] },
     { k: 'gap', label: 'Gap px', min: 0, max: 10, step: 1, fw: 'bars', show: ['bars'] },
@@ -361,13 +384,13 @@ const SECTIONS = [
   ]},
   { id: 'color', title: 'Color', note: 'shown as RGB565, like on the device', ctrls: [
     { k: 'bg', label: 'Background', type: 'color', fw: 1 },
-    { k: 'tText', label: 'Text', type: 'color', fw: 'tune', show: ['tune'] },
-    { k: 'tLiquid', label: 'Liquid', type: 'color', fw: 'tune', show: ['tune'] },
-    { k: 'tSurface', label: 'Surface line', type: 'color', fw: 'tune', show: ['tune'] },
-    { k: 'c1', label: 'Main color (tops, line)', type: 'color', fw: 1, show: notTune },
-    { k: 'c2', label: 'Second color (bottoms, mirror)', type: 'color', fw: 1, show: notTune },
+    { k: 'tText', label: 'Text', type: 'color', fw: ['tune', 'liquid'], show: ['tune', 'liquid'] },
+    { k: 'tLiquid', label: 'Liquid', type: 'color', fw: ['tune', 'liquid'], show: ['tune', 'liquid'] },
+    { k: 'tSurface', label: 'Surface line', type: 'color', fw: ['tune', 'liquid'], show: ['tune', 'liquid'] },
+    { k: 'c1', label: 'Main color (tops, line)', type: 'color', fw: 1, show: notGlass },
+    { k: 'c2', label: 'Second color (bottoms, mirror)', type: 'color', fw: 1, show: notGlass },
     { k: 'capColor', label: 'Tip color', type: 'color', fw: 1, show: ['bars', 'radial'] },
-    { k: 'gradient', label: 'Color mode', type: 'select', opts: ['solid', 'height', 'band', 'hue'], fw: 'new', show: m => m.type !== 'tune' && m.type !== 'pills',
+    { k: 'gradient', label: 'Color mode', type: 'select', opts: ['solid', 'height', 'band', 'hue'], fw: 'new', show: m => !['tune', 'pills', 'liquid'].includes(m.type),
       help: 'Height fades from the second color at the bottom to the main color at the top. Band fades from left to right. Hue gives a rainbow that starts at the main color.' },
     { k: 'hueSpread', label: 'Hue spread °', min: 0, max: 360, step: 5, fw: 'new', show: m => m.gradient === 'hue' },
     { k: 'hueSpeed', label: 'Hue drift °/s', min: -120, max: 120, step: 1, fw: 'new', show: m => m.gradient === 'hue' },
@@ -848,9 +871,9 @@ function layoutMask(name, idx = 0, count = 0) {
   return mask;
 }
 // liquid height for a level (TuneView.cpp fillHeight): share of the circle's area, or of its height
-function fillHeight(level) {
+function fillHeight(level, area = cfg.tAreaFill) {
   const D = 2 * R;
-  if (level <= 0) return 0; if (level >= 1) return D; if (!cfg.tAreaFill) return level * D;
+  if (level <= 0) return 0; if (level >= 1) return D; if (!area) return level * D;
   const want = level * Math.PI * R * R; let lo = 0, hi = D;
   for (let i = 0; i < 20; i++) { const h = (lo + hi) / 2, d = R - h; const a = R * R * Math.acos(d / R) - d * Math.sqrt(Math.max(0, R * R - d * d)); if (a < want) lo = h; else hi = h; }
   return (lo + hi) / 2;
@@ -878,17 +901,41 @@ function tvUpdate(dt) {
   if (tv.phase === 'failed' && tv.t * 1000 >= cfg.tFailMs) tv.done = true;
 }
 function tvDraw() {
-  const img = ctx.createImageData(W, W), d = img.data;
-  const bg = hex2rgb(cfg.bg), tx = hex2rgb(cfg.tText), lq = hex2rgb(cfg.tLiquid), sf = hex2rgb(cfg.tSurface);
   const base = W - fillHeight(tv.level), s = Math.min(1, Math.min(tv.level, 1 - tv.level) * 6), a = cfg.tWaveAmp * s, k = 2 * Math.PI / cfg.tWaveLen;
   const ys = new Int16Array(W);
   for (let x = 0; x < W; x++) ys[x] = tv.level <= 0.001 ? W + cfg.tSurfaceH : Math.round(base + a * Math.sin(k * x + tv.wave) + 0.5 * a * Math.sin(1.9 * k * x - 1.7 * tv.wave) - s * tv.tilt * (x - R) / R);
+  drawGlass(tv.mask, ys);
+}
+// Glass.cpp drawGlass: air / text / liquid, text inside the liquid in the background color
+function drawGlass(mask, ys) {
+  const img = ctx.createImageData(W, W), d = img.data;
+  const bg = hex2rgb(cfg.bg), tx = hex2rgb(cfg.tText), lq = hex2rgb(cfg.tLiquid), sf = hex2rgb(cfg.tSurface);
   for (let y = 0, i = 0; y < W; y++) for (let x = 0; x < W; x++, i += 4) {
-    const txt = tv.mask && tv.mask[y * W + x], dd = y - ys[x];
+    const txt = mask && mask[y * W + x], dd = y - ys[x];
     const c = dd < 0 ? (txt ? tx : bg) : txt ? bg : dd < cfg.tSurfaceH ? sf : lq;
     d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = 255;
   }
   ctx.putImageData(img, 0, 0);
+}
+/* ======================= liquid views (mirrors LiquidView.cpp): name / name+liquid / liquid ======================= */
+let liqWave = 0, liqMask = null, liqKey = '', liqLoud = 0.4;
+function drawLiquid(L, dt, raw) {
+  liqWave += dt * cfg.tWaveSpeed * 2 * Math.PI;
+  if (cfg.liqBreathe && raw.length) liqLoud += (raw.reduce((a, b) => a + b, 0) / raw.length - liqLoud) * (1 - Math.exp(-dt / cfg.liqBreatheTau));
+  const name = STATIONS[tn.playing - 1], key = [name, cfg.tMargin, cfg.tTextY].join('|');
+  if (key !== liqKey) { liqKey = key; liqMask = layoutMask(name); }
+  const ys = new Int16Array(W), n = L.length;
+  if (!cfg.liqLiquid) ys.fill(W + cfg.tSurfaceH);
+  else {
+    const base = W - fillHeight(cfg.liqLevel, cfg.liqArea) - (liqLoud - cfg.target) * cfg.liqBreathe, a = cfg.tWaveAmp, k = 2 * Math.PI / cfg.tWaveLen;
+    for (let x = 0; x < W; x++) {
+      let v = 0;
+      if (n >= 2) { const pos = x * (n - 1) / (W - 1); let i = Math.floor(pos); if (i >= n - 1) i = n - 2; const f = (1 - Math.cos((pos - i) * Math.PI)) / 2; v = L[i] * (1 - f) + L[i + 1] * f; }
+      const att = cfg.liqEdgeFade ? Math.floor(siri(x) * 255) / 255 : 1;
+      ys[x] = Math.round(base - v * cfg.liqAmp * att + a * Math.sin(k * x + liqWave) + 0.5 * a * Math.sin(1.9 * k * x - 1.7 * liqWave));
+    }
+  }
+  drawGlass(cfg.liqName ? liqMask : null, ys);
 }
 // Tuner + a simulated player (connect time, time to first audio, optional failure)
 const tn = { state: 'idle', pending: 0, playing: 1, turnT: 0, connT: 0, now: 0, req: null, busyUntil: 0 };
@@ -976,6 +1023,7 @@ function render(dt) {
     case 'ring': drawRing(L, dt); break;
     case 'scope': drawScope(); break;
     case 'pills': drawPills(raw, dt); break;
+    case 'liquid': drawLiquid(L, dt, raw); break;
   }
   if (cfg.rgb565) quantize565();
 }
@@ -998,7 +1046,7 @@ function buildTypes() {
   $('types').innerHTML = TYPES.map(t => `<button class="type" data-type="${t.id}" aria-pressed="${cfg.type === t.id}"><b>${t.name} ${t.fw ? '<span class="tag fw">FW</span>' : '<span class="tag new">NEW</span>'}</b><small>${t.desc}</small></button>`).join('');
   $('types').querySelectorAll('.type').forEach(b => b.onclick = () => { cfg.type = b.dataset.type; prevPx = []; caps = []; buildAll(); });
 }
-const openSecs = new Set(['spectrum', 'motion', 'shape', 'color', 'pills', 'tune']);
+const openSecs = new Set(['spectrum', 'motion', 'shape', 'color', 'pills', 'tune', 'liquid']);
 function buildSections() {
   const host = $('sections'); host.innerHTML = '';
   for (const sec of SECTIONS) {
@@ -1122,6 +1170,18 @@ function cppExport() {
     L.push('  return c;');
     L.push('}');
     if (cfg.fill) todo.push('fill below the line');
+  } else if (cfg.type === 'liquid') {
+    L.push('// ===== ViewManager.cpp: static LiquidView s_x(xCfg()); then add(&s_x) =====');
+    L.push(`static LiquidConfig ${name}Cfg() {`);
+    L.push(`  LiquidConfig c; c.label = "${name}";`);
+    L.push(`  c.showName = ${cfg.liqName}; c.showLiquid = ${cfg.liqLiquid}; c.level = ${f(cfg.liqLevel)}; c.areaFill = ${cfg.liqArea}; c.amplitude = ${f(cfg.liqAmp)}; c.edgeFade = ${cfg.liqEdgeFade};`);
+    if (cfg.liqBreathe) L.push(`  c.breathe = ${f(cfg.liqBreathe)}; c.breatheTau = ${f(cfg.liqBreatheTau)};`);
+    L.push(`  c.gamma = ${f(cfg.gamma)}; c.softLimit = ${f(cfg.softLimit)}; c.blur = ${f(cfg.blur)}; c.blurPasses = ${cfg.blurPasses}; c.springHz = ${f(cfg.springHz)}; c.damping = ${f(cfg.damping)};`);
+    L.push(`  c.waveAmp = ${f(cfg.tWaveAmp)}; c.waveLen = ${f(cfg.tWaveLen)}; c.waveSpeed = ${f(cfg.tWaveSpeed)}; c.surfaceH = ${cfg.tSurfaceH}; c.margin = ${cfg.tMargin}; c.textY = ${cfg.tTextY};`);
+    L.push(`  c.bg = ${hex565(cfg.bg)}; c.text = ${hex565(cfg.tText)}; c.liquid = ${hex565(cfg.tLiquid)}; c.surface = ${hex565(cfg.tSurface)};   // ${cfg.bg} ${cfg.tText} ${cfg.tLiquid} ${cfg.tSurface}`);
+    L.push('  return c;');
+    L.push('}');
+    if (cfg.motion !== 'spring') todo.push('attack/release motion for the liquid (firmware uses the spring)');
   } else if (cfg.type === 'pills') {
     L.push('// ===== ViewManager.cpp: static PillsView s_pills(pillsCfg()); =====');
     L.push(`static PillsConfig pillsCfg() {`);

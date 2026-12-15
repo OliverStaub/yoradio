@@ -17,7 +17,9 @@ class ViewManager {
     void show(uint8_t idx);
     void next();
     uint8_t current() const { return _cur; }
+    const char* name(uint8_t idx) const { return idx < _count ? _views[idx]->name() : ""; }
     uint8_t count() const { return _count; }
+    int find(const char* name) const;     // view index by name(), -1 if not registered
     void invalidate() { _fullRedraw = true; }   // repaint the whole screen next tick
     // Station-change overlay (driven by Tuner). Shows on top of the current view, which resumes when done.
     void tune(const char* stationName, uint16_t idx = 0, uint16_t count = 0, int8_t dir = 0);

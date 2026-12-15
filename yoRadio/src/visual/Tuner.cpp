@@ -35,6 +35,7 @@ class TunerHooks : public Plugin {
     void attach() { registerPlugin(); }
 };
 static TunerHooks s_hooks;
+uint32_t stationChanges() { return s_changes.load(); }
 
 /* ---------- encoder ISR ---------- */
 #if TUNE_HAS_ENC
@@ -88,12 +89,13 @@ void Tuner::_begin() {
   _lastDetents = s_detents;
   Serial.printf("[tune] knob on CLK=%d DT=%d SW=%d, rest state %d\n", TUNE_ENC_CLK, TUNE_ENC_DT, TUNE_ENC_SW, s_rest);
 #endif
-  // last chosen animation view (saved by _onPress)
+  // last chosen animation view (saved by _onPress), by name: survives reordering add() calls
   Preferences prefs;
   if (prefs.begin(TUNE_PREFS_NS, true)) {
-    uint8_t v = prefs.getUChar("view", 0);
+    String v = prefs.getString("view", "");
     prefs.end();
-    if (v && v < views.count()) views.show(v);
+    int idx = v.length() ? views.find(v.c_str()) : -1;
+    if (idx > 0) views.show((uint8_t)idx);
   }
   s_hooks.attach();                           // here, not in a constructor: pm must exist first
   _seenStarts = s_starts.load();
@@ -162,8 +164,8 @@ void Tuner::_onPress() {
 
 /* ---------- main loop (display task, ~100 Hz) ---------- */
 void Tuner::loop() {
+  if (!_begun) _begin();                                    // also without a knob: hooks + saved view
 #if TUNE_HAS_ENC || TUNE_ENC_SW != 255
-  if (!_begun) _begin();
   const uint32_t now = millis();
   const bool ready = (network.status == CONNECTED) && display.mode() != LOST && display.mode() != UPDATING;
 
@@ -197,7 +199,7 @@ void Tuner::loop() {
   if (_saveMs && (int32_t)(now - _saveMs) >= 0) {
     _saveMs = 0;
     Preferences prefs;
-    if (prefs.begin(TUNE_PREFS_NS, false)) { prefs.putUChar("view", views.current()); prefs.end(); }
+    if (prefs.begin(TUNE_PREFS_NS, false)) { prefs.putString("view", views.name(views.current())); prefs.end(); }
   }
 
   // 4. progress of the station we asked for
@@ -241,5 +243,5 @@ void Tuner::loop() {
 }
 #endif
 
-//todo kata: the saved view index breaks if you reorder add() in ViewManager::begin(). Save the view's
-//           name() instead and look it up at boot (add a ViewManager::find(const char*)).
+//todo kata: a saved view name that no longer exists (e.g. after renaming a label) is ignored silently.
+//           Print "[tune] saved view '<name>' not found" at boot so you notice.

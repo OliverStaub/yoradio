@@ -36,7 +36,7 @@ ViewArea PillsView::area() const {
 
 void PillsView::begin(const ViewArea& area) {
   _area = area;
-  for (int i = 0; i < MAXP; i++) _lvl[i] = _vel[i] = 0;
+  for (int i = 0; i < MAXP; i++) { _lvl[i] = _vel[i] = 0; _slots[i] = _slot(i); }
 }
 
 void PillsView::update(const float* bands, uint8_t n, float dt) {
@@ -72,7 +72,7 @@ void PillsView::draw(Canvas& c) {
   for (int g = 0; g < np; g++) {
     const float h = _cfg.minH + _lvl[g] * (_cfg.maxH - _cfg.minH);
     const float hh = h * 0.5f, straight = hh - r;          // straight middle part, round caps above/below
-    const int x0 = _slot(g) * (_cfg.width + _cfg.gap);
+    const int x0 = _slots[g] * (_cfg.width + _cfg.gap);
     const float px = x0 + r;
     int yTop = (int)floorf(cy - hh), yBot = (int)ceilf(cy + hh);
     if (yTop < 0) yTop = 0; if (yBot > H) yBot = H;
@@ -95,6 +95,3 @@ void PillsView::draw(Canvas& c) {
 
 }
 #endif
-
-//todo kata: _slot() is recomputed for every pill every frame. Fill a uint8_t _slots[MAXP] once in begin()
-//           and use that in draw().

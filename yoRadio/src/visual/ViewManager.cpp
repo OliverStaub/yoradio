@@ -1,10 +1,12 @@
 #include "visualconfig.h"
 #if VISUAL_PLAYER
 #include "Arduino.h"
+#include <string.h>
 #include "ViewManager.h"
 #include "BarsView.h"
 #include "LineView.h"
 #include "PillsView.h"
+#include "LiquidView.h"
 #include "TuneView.h"
 #include "../core/player.h"
 
@@ -13,7 +15,6 @@ namespace visual {
 ViewManager views;
 
 /*  View instances. Register new views below in begin(). */
-// Both line views: two mirrored lines through the centre, bar-like dynamics (LineConfig defaults).
 static LineConfig waveCfg() {        // flowing: springs, wide rounded curve, ends fade out (no pinned tips)
   LineConfig c;
   c.label = "wave";                  // tuned in tools/visualizer-lab.html (2026-12-07)
@@ -25,21 +26,31 @@ static LineConfig waveCfg() {        // flowing: springs, wide rounded curve, en
   c.mirrorColor = 0x3F0D;            // #39E26A oscilloscope phosphor green
   return c;
 }
-static LineConfig freeCfg() {        // ends free: full swing all the way out, like the outer bars
-  LineConfig c;
-  c.label = "free"; c.roundMask = false;
+static BarsConfig barsCfg() {        // same greens as wave and pills
+  BarsConfig c;
+  c.barTop = 0xAFF6;                 // #A8FFB4 (tops)
+  c.barBottom = 0x3F0D;              // #39E26A (bottoms)
+  c.cap = 0xAFF6;                    // #A8FFB4 (flying tips)
   return c;
 }
-static LineConfig freeSingleCfg() {  // like "free" but only the upper line, through the middle
-  LineConfig c = freeCfg();
-  c.label = "free1"; c.mirror = false;
-  return c;
-}
-static BarsView s_bars;
+static BarsView s_bars(barsCfg());
 static LineView s_wave(waveCfg());
-static LineView s_free(freeCfg());
-static LineView s_free1(freeSingleCfg());
 static PillsView s_pills;            // iOS-style 5 bars, defaults in PillsConfig (tuned in the lab)
+static LiquidConfig nameCfg() {      // just the playing station's name, like the tune screen
+  LiquidConfig c; c.label = "name"; c.showLiquid = false;
+  return c;
+}
+static LiquidConfig nameLiquidCfg() {  // name + the tune screen's liquid, its surface moves with the music
+  LiquidConfig c; c.label = "name+liquid";
+  return c;
+}
+static LiquidConfig liquidCfg() {    // only the liquid, a bit fuller and livelier
+  LiquidConfig c; c.label = "liquid"; c.showName = false; c.level = 0.4f; c.amplitude = 80.0f;
+  return c;
+}
+static LiquidView s_name(nameCfg());
+static LiquidView s_nameLiquid(nameLiquidCfg());
+static LiquidView s_liquid(liquidCfg());
 static TuneView s_tune;              // station-change overlay, not in the button cycle
 
 void ViewManager::begin() {
@@ -51,8 +62,9 @@ void ViewManager::begin() {
   add(&s_wave);
   add(&s_pills);
   add(&s_bars);
-  add(&s_free);
-  add(&s_free1);
+  add(&s_name);
+  add(&s_nameLiquid);
+  add(&s_liquid);
 }
 
 void ViewManager::tune(const char* stationName, uint16_t idx, uint16_t count, int8_t dir) {
@@ -88,6 +100,11 @@ void ViewManager::show(uint8_t idx) {
   _fullRedraw = true;
   _shownMs = millis();
   Serial.printf("[visual] view -> %s\n", _views[idx]->name());
+}
+
+int ViewManager::find(const char* name) const {
+  for (uint8_t i = 0; i < _count; i++) if (strcmp(_views[i]->name(), name) == 0) return i;
+  return -1;
 }
 
 void ViewManager::next() { if (_count) show((_cur + 1) % _count); }

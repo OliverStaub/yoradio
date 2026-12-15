@@ -2,6 +2,7 @@
 #define visual_tuneview_h
 #include "View.h"
 #include "visualconfig.h"
+#include "Glass.h"
 
 namespace visual {
 
@@ -49,9 +50,8 @@ class TuneView : public View {
     Phase phase() const { return _phase; }
     bool done() const { return _done; }
   private:
-    void _layout(const char* utf8, uint16_t idx, uint16_t count);
     TuneConfig  _cfg;
-    GFXcanvas1* _mask = nullptr;         // 1 bit per pixel: station name
+    NameMask    _mask;                   // station name (+ "3 / 26")
     Phase       _phase = BROWSING;
     float       _t = 0, _level = 0, _vel = 0, _wave = 0, _hold = 0;
     float       _tilt = 0, _tiltV = 0;   // slosh: surface tilt in px at the glass edge
