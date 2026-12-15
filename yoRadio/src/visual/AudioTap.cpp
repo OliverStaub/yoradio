@@ -39,6 +39,7 @@ namespace tap {
     for (size_t i = 0; i < n; i++) out[i] = s_ring[(start + i) & MASK];
     return true;
   }
+  uint32_t samplesWritten() { return s_head.load(std::memory_order_acquire); }
 }
 }
 

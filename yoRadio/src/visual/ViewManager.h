@@ -1,6 +1,7 @@
 #ifndef visual_viewmanager_h
 #define visual_viewmanager_h
 #include "View.h"
+#include "TuneView.h"
 #include "Spectrum.h"
 #include "visualconfig.h"
 
@@ -18,11 +19,16 @@ class ViewManager {
     uint8_t current() const { return _cur; }
     uint8_t count() const { return _count; }
     void invalidate() { _fullRedraw = true; }   // repaint the whole screen next tick
+    // Station-change overlay (driven by Tuner). Shows on top of the current view, which resumes when done.
+    void tune(const char* stationName, uint16_t idx = 0, uint16_t count = 0, int8_t dir = 0);
+    void tunePhase(TuneView::Phase p);
+    void endTune();
+    bool tuning() const { return _tuning; }
     void tick();
   private:
     View*    _views[MAX_VIEWS] = {};
     uint8_t  _count = 0, _cur = 0;
-    bool     _begun = false, _fullRedraw = true, _viewStarted = false;
+    bool     _begun = false, _fullRedraw = true, _viewStarted = false, _tuning = false;
     Canvas*  _canvas = nullptr;
     ViewArea _area {0, 0, 0, 0};
     bool     _startView(View* v);

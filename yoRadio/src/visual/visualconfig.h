@@ -76,6 +76,33 @@
   #define VISUAL_CYCLE_S      20        // auto-switch to the next view every N s (0 = off)
 #endif
 
+/*  Knob (KY-040 rotary encoder, src/visual/Tuner.cpp). 255 = not connected.
+    Read on the display task (core 0), so the screen keeps reacting while a station connects. */
+#ifndef TUNE_ENC_CLK
+  #define TUNE_ENC_CLK        255       // encoder A (CLK)
+#endif
+#ifndef TUNE_ENC_DT
+  #define TUNE_ENC_DT         255       // encoder B (DT)
+#endif
+#ifndef TUNE_ENC_SW
+  #define TUNE_ENC_SW         255       // push button, active low: next animation view
+#endif
+#ifndef TUNE_ENC_PWR
+  #define TUNE_ENC_PWR        255       // GPIO driven HIGH as the module's "+" supply (255 = + is on 3V3)
+#endif
+#ifndef TUNE_ENC_STEPS
+  #define TUNE_ENC_STEPS      4         // quadrature edges per detent. 2 if it takes two clicks per station
+#endif
+#ifndef TUNE_REVERSE
+  #define TUNE_REVERSE        false     // true flips the turn direction
+#endif
+#ifndef TUNE_SETTLE_MS
+  #define TUNE_SETTLE_MS      400       // knob must rest this long before the radio connects
+#endif
+#ifndef TUNE_HOLD_MS
+  #define TUNE_HOLD_MS        500       // full glass stays this long before the animation comes back
+#endif
+
 /*  Colors (RGB565) */
 #ifndef VIS_BG_COLOR
   #define VIS_BG_COLOR        0x0000    // black

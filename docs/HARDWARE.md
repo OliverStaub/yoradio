@@ -3,7 +3,7 @@
 Living document. Update whenever wiring, components or pin config change.
 Pin config in code: [`yoRadio/myoptions.h`](../yoRadio/myoptions.h) · build config: [`platformio.ini`](../platformio.ini)
 
-_Last updated: 2026-12-06_
+_Last updated: 2026-12-15_
 
 ## Components
 
@@ -11,7 +11,8 @@ _Last updated: 2026-12-06_
 |---|------|---------|--------|
 | 1 | **ESP32-S3-DevKitC-1 v1.1** | Module **ESP32-S3-WROOM-2 N32R16V**: 32 MB octal flash + 16 MB octal PSRAM, both 1.8 V. RGB LED (WS2812) on GPIO38. | in use |
 | 2 | **Adafruit PCM5102 I2S DAC** (#6250) | 112 dB SNR, VIN 3.3–5 V, 3.3 V logic, **line-level out only** (≥1 kΩ load, no headphones), 3.5 mm jack + Lout/G/Rout pads. Output is ground-centred (not AC-coupled). | wiring planned |
-| 3 | **1.28" round TFT, GC9A01** (AliExpress, silkscreen "1.28\"TFT VER1.0") | 240×240 IPS, 4-wire SPI (write-only, no MISO), onboard LDO (U3), VCC 3.3–5 V, 3.3 V logic. Backlight always on (no BL pin). R8 = pull-down on CS; silkscreen says CS/RST may be left open (we connect them). | wired, not yet flashed |
+| 3 | **1.28" round TFT, GC9A01** (AliExpress, silkscreen "1.28\"TFT VER1.0") | 240×240 IPS, 4-wire SPI (write-only, no MISO), onboard LDO (U3), VCC 3.3–5 V, 3.3 V logic. Backlight always on (no BL pin). R8 = pull-down on CS; silkscreen says CS/RST may be left open (we connect them). | in use |
+| 4 | **KY-040 rotary encoder module** (the "knob") | Mechanical incremental encoder, 20 detents per turn, with a push button. Pins CLK, DT, SW, +, GND. R1–R3 on the back = 10 kΩ pull-ups from CLK/DT/SW to "+". Not a potentiometer: it has no end stops and gives pulses, not a voltage. Turn = station, push = next animation view. | wiring in progress |
 
 ## Wiring
 
@@ -65,6 +66,55 @@ _Last updated: 2026-12-06_
 ```
 Driver: yoRadio's built-in `DSP_GC9A01A` (`src/displays/displayGC9A01A.cpp`, layout in `src/displays/conf/displayGC9A01Aconf.h`), needs Adafruit GFX + BusIO (`lib_deps`). Keep jumper wires short (< ~15 cm). SPI runs at tens of MHz.
 
+### ESP32-S3 ↔ KY-040 rotary encoder (knob)
+
+| KY-040 pin | ESP32-S3 | Header pos | Notes |
+|------------|----------|-----------|-------|
+| CLK | GPIO15 | J1-8  | encoder A, `TUNE_ENC_CLK 15` |
+| DT  | GPIO16 | J1-9  | encoder B, `TUNE_ENC_DT 16` |
+| SW  | GPIO17 | J1-10 | push button, low when pressed, `TUNE_ENC_SW 17` |
+| +   | GPIO18 | J1-11 | **3.3 V supply from a GPIO**, `TUNE_ENC_PWR 18`. The firmware drives it HIGH at boot. Both 3V3 pins are already taken (DAC, display) |
+| GND | G      | any G pin (J1-22, J3-1, J3-21, J3-22) | G on the silkscreen = GND |
+
+The module's pin order (CLK, DT, SW, +) matches J1-8 … J1-11, four pins in a row, so one 4-wire ribbon fits. GND goes to any G pin.
+
+```
+ ESP32-S3-DevKitC-1 (J1, left header, USB at bottom)     KY-040 (pins from the knob side: CLK DT SW + GND)
+ J1-8  GPIO15 ─────────────────────────────────────────  CLK
+ J1-9  GPIO16 ─────────────────────────────────────────  DT
+ J1-10 GPIO17 ─────────────────────────────────────────  SW
+ J1-11 GPIO18 (driven HIGH) ───────────────────────────  +
+ G (any ground pin) ───────────────────────────────────  GND
+```
+
+**Why "+" hangs on a GPIO:** the "+" pin only feeds the three 10 kΩ pull-ups. That is at most 3 × 0.33 mA ≈ 1 mA, far below what a GPIO can deliver (~20 mA), so a GPIO set HIGH is a clean 3.3 V source for it. Two rules:
+- **Never 5 V on "+".** The pull-ups would put 5 V onto GPIO15–17, and S3 pins aren't 5 V tolerant.
+- **Don't leave "+" open.** The pull-ups would then join CLK, DT and SW to each other through 20 kΩ, and one line pulled low drags the others down (phantom turns and presses).
+
+**Step by step**
+1. Unplug USB.
+2. Plug four female–female jumpers onto the KY-040 pins CLK, DT, SW and +. Note the colors (e.g. CLK yellow, DT green, SW blue, + red).
+3. Plug them into J1-8, J1-9, J1-10 and J1-11, in that order. Count from J1-1 (3V3) at the top end of the left header with USB at the bottom. J1-8 is the pin after GPIO7 (the DAC's MU wire on J1-7).
+4. GND to any free G pin (already done).
+5. Check before powering: no wire on 5V (J1-21), and "+" is on J1-11, not on a 3V3 pin shared by accident.
+6. Plug in USB, then flash with `./flash.sh fw` (not `fs`, which would reset the playlist and Wi-Fi).
+
+**1-minute test** (serial monitor; opening it can reset the board, restart playback via telnet `cli.start`):
+- Boot prints `[tune] knob on CLK=15 DT=16 SW=17, rest state 3`. A rest state of 3 means both lines read high, so the pull-ups are powered.
+- One click right prints `[tune] +1 -> 3 Radio Swiss Pop`, and the name shows on the round display. After you let go, the glass fills and the station plays.
+- A press prints `[visual] view -> pills`.
+
+**If something is off**
+| Symptom | Fix |
+|---|---|
+| Turning right goes to the previous station | swap the CLK and DT wires, or `#define TUNE_REVERSE true` |
+| It takes two clicks per station | `#define TUNE_ENC_STEPS 2` (some KY-040s do half a quadrature cycle per detent) |
+| One click jumps two stations | `TUNE_ENC_STEPS` must be 4 (the default) for a full-cycle module |
+| Rest state 0 at boot, nothing reacts | "+" isn't powered: check J1-11, and that `TUNE_ENC_PWR 18` is set |
+| Clicks sometimes skipped or doubled | add 100 nF caps (Mouser order, KEMET C320C104K5R) from CLK to GND and from DT to GND, right at the module |
+
+Firmware side: `src/visual/Tuner.cpp`. It is not yoRadio's `ENC_BTNL/BTNR` encoder, which would turn the volume and is read on core 1, which blocks while a station connects.
+
 ### PCM5102 pin reference (Adafruit #6250)
 
 | Pin | Purpose | Our use |
@@ -100,12 +150,14 @@ Use the **UART** USB-C port (CP210x bridge, GPIO43/44) for flashing and the seri
 | 38 | onboard | RGB LED (v1.1). yoRadio LED disabled in myoptions.h |
 | 0, 3, 45, 46 | avoid | strapping pins (boot mode / VDD_SPI / JTAG) |
 | 9, 10, 11, 12, 14 | **used** | GC9A01 display: DC, CS, MOSI, SCK, RST |
+| 15, 16, 17 | **used** | KY-040 knob: CLK, DT, SW (no 32 kHz crystal on this board, so XTAL_32K on 15/16 is free) |
+| 18 | **used** | KY-040 "+" supply (output HIGH). Breadboard workaround, see Open questions |
 | 13 | **reserved** | default SPI MISO, claimed by `SPI.begin()`. Display doesn't use it |
-| 1, 2, 8, 15–18, 21, 39–42 | free | |
+| 1, 2, 8, 21, 39–42 | free | |
 | 26–34 | n/a | not broken out / used internally |
 
 ## Power
-- Board powered over USB (UART port). The DAC and the display take power from the board's 3V3 pins.
+- Board powered over USB (UART port). The DAC and the display take power from the board's 3V3 pins. The KY-040 takes its ~1 mA from GPIO18.
 - Don't feed 5V/3V3 pins while USB is plugged in (Espressif: power sources are mutually exclusive).
 
 ## Custom views (`yoRadio/src/visual/`)
@@ -126,11 +178,14 @@ decode ─► AudioTap ─► ring buffer ─► Spectrum (FFT) ─► ViewManag
 | `View.h` | The interface for a screen: `begin(area)`, `update(bands, n, dt)`, `draw(canvas)` |
 | `BarsView.cpp` | Turquoise towers. Tips are thrown off on hard hits and fall back under gravity. Physics is in `BarsConfig`. View `bars` |
 | `LineView.cpp` | Smooth line bumping up with the bands, options in `LineConfig` (amplitude, mirror, roundMask, taper, blur, smoothing). Views `wave` (flowing: spring-damper points, wide blur, soft-limited peaks, Siri-style edge fade), `free` (two lines, bar-like dynamics, ends free) and `free1` (same, one line). Options in `LineConfig` |
-| `ViewManager.cpp` | Registers the views, `show(i)` / `next()`, auto-switches every `VISUAL_CYCLE_S` s (0 = off), throttles the fps, pushes the canvas, logs `[visual] view -> ..` and `fps=.. ms/frame=..` |
+| `PillsView.cpp` | iOS "Now Playing" look: 5 rounded pills, centred, growing up and down. The 24 bands are split into 5 groups (loudest band per group), then gamma and a bouncy spring. The canvas is only the pills' box, so the push is small. Count is odd only. `bassCenter` puts the bass pill in the middle (off by default). Options in `PillsConfig`. View `pills` |
+| `TuneView.cpp` | Station-change screen: the station name (FreeSansBold 18pt on up to 2 lines, else 12pt on up to 3; ä/ö/ü get hand-drawn dots) and a glass that fills from the bottom. Below it a small "3 / 26". Text inside the liquid turns background-colored. The level is the share of the round glass's *area* (`areaFill`), and the surface sloshes in the turn direction (`slosh`). Level by phase: connecting creeps up, connected 85 %, first audio full, then it returns to the view. A failure drains it. Options in `TuneConfig` |
+| `Tuner.cpp` | The knob. Its own quadrature ISR (counts a click only when the contacts are back in the detent), read on the display task (core 0), so the screen keeps reacting while core 1 is stuck in `connecttohost()`. Each click → next name at once. After `TUNE_SETTLE_MS` of rest → `PR_PLAY` via the player queue. Progress comes from a small plugin (`on_start_play`/`on_station_change` counters) plus `AudioTap::samplesWritten()`. Button → `views.next()`. The chosen view is saved to NVS (namespace `yovisual`) 3 s after the last press and restored at boot |
+| `ViewManager.cpp` | Registers the views (button order: wave → pills → bars → free → free1), `show(i)` / `next()`, the tune overlay (`tune()`, `tunePhase()`, `endTune()`), auto-switch every `VISUAL_CYCLE_S` s (0 = off, our setting), throttles the fps, pushes the canvas, logs `[visual] view -> ..` and `fps=.. ms/frame=..` |
 | `VisualWidget.h` | Adapter that plugs the manager into yoRadio's Page/Widget loop |
 
 **Try looks on the computer:** `tools/visualizer-lab.html` is a browser twin of the screen. It runs the same chain (bands → auto gain → physics), has sliders for every setting, and has an export with `myoptions.h` defines plus a `BarsConfig`/`LineConfig`. Open it from disk to analyse a live radio stream (Flashback FM allows it via CORS). In the hosted version the sandbox blocks outside audio.
-**Add a view:** subclass `visual::View`, create a static instance and `add()` it in `ViewManager::begin()`. Switch views with `visual::views.show(i)` or `next()` (for the knob later).
+**Add a view:** subclass `visual::View`, create a static instance and `add()` it in `ViewManager::begin()`. It joins the knob-button cycle in `add()` order. The lab has twins of `pills` and `tune` (types Pills and Tune). Tune has ◀/▶ knob buttons, the real station names and a simulated connect.
 **Audio stays first:** decoding runs alone on core 1. If the stats log shows slow frames or audio stutters, lower `VISUAL_FPS` or `VIS_FFT_SIZE` in `myoptions.h`.
 
 ## Build / flash (PlatformIO)
@@ -174,8 +229,11 @@ First boot: join Wi-Fi `yoRadioAP` (password `12345987`), open http://192.168.4.
 | 2026-12-07 | `wave` set to the look tuned in the visualizer lab: green #96D35F / #CCE8B5 (per-view colors), spring 1.4 Hz, y 117, swing 105, edge fade + round mask | `pio run` succeeds. Not yet flashed (board was not connected) |
 | 2026-12-07 | `wave` spring 1.8 Hz, `VIS_AGC_SPEED 0.016` (myoptions.h). `wave` is now the only registered view (others kept in code) | ✅ flashed, ~28 fps |
 | 2026-12-07 | `wave`: only the two line colors changed to oscilloscope phosphor green (#A8FFB4 line, #39E26A mirror). Motion, blur, background unchanged | ✅ flashed |
+| 2026-12-15 | KY-040 knob on GPIO15/16/17, "+" from GPIO18 (`TUNE_ENC_*`). New `Tuner` (turn = station with a glass-fill tune screen, push = next view), `TuneView`, `PillsView` (iOS 5 bars). All five views registered, `VISUAL_CYCLE_S 0`. Lab: Tune + Pills types (device fonts embedded) | `pio run` succeeds (flash 21.7 %, RAM 26.4 %). Not yet flashed |
+| 2026-12-15 | Katas done: "n / total" under the name, area-linear fill, slosh, view saved across reboots, odd-only pill count, optional bass-in-the-middle. Mirrored in the lab | `pio run` succeeds (flash 21.8 %, RAM 26.4 %). Not yet flashed |
 
 ## Open questions / TODO
+- **Custom PCB:** power the encoder from the 3V3 rail (or use a bare encoder with our own pull-ups and an RC debounce) and free GPIO18. Powering the KY-040 from a GPIO is a breadboard workaround because both 3V3 header pins are taken.
 - MU is driven by GPIO7 now, so whether the board pulls MU up on its own no longer matters.
 - Use the full 32 MB of flash (needs a custom partition table and a check that Arduino handles >16 MB OPI).
 - Display next steps: check that audio doesn't stutter with the display on (FLAC station), add custom graphics, and add a spectrum animation (tap `audio_process_extern`, FFT on core 0, audio stays on core 1).

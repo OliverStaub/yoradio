@@ -13,6 +13,9 @@
 #include "../displays/widgets/widgets.h"
 #include "../displays/widgets/pages.h"
 #include "../visual/VisualWidget.h"
+#if VISUAL_PLAYER
+  #include "../visual/Tuner.h"
+#endif
 #include "../displays/tools/l10n.h"
 
 Display display;
@@ -456,6 +459,9 @@ void Display::loop() {
     return;
   }
   if(displayQueue==NULL || _locked) return;
+#if VISUAL_PLAYER
+  visual::tuner.loop();   // knob: station change + view switch (core 0, never blocks)
+#endif
   _pager->loop();
 #ifdef USE_NEXTION
   nextion.loop();

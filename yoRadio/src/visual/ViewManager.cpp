@@ -4,6 +4,8 @@
 #include "ViewManager.h"
 #include "BarsView.h"
 #include "LineView.h"
+#include "PillsView.h"
+#include "TuneView.h"
 #include "../core/player.h"
 
 namespace visual {
@@ -37,15 +39,39 @@ static BarsView s_bars;
 static LineView s_wave(waveCfg());
 static LineView s_free(freeCfg());
 static LineView s_free1(freeSingleCfg());
+static PillsView s_pills;            // iOS-style 5 bars, defaults in PillsConfig (tuned in the lab)
+static TuneView s_tune;              // station-change overlay, not in the button cycle
 
 void ViewManager::begin() {
   if (_begun) return;
   _begun = true;
   dsp.setSPISpeed(VIS_SPI_HZ);            // pushing frames is the bottleneck, not the CPU
   _spectrum.begin();
-  // Only "wave" for now. Re-add the others to bring them back (VISUAL_CYCLE_S switches when > 1 view).
+  // Order = knob button order. The first one shows after boot.
   add(&s_wave);
-  (void)s_bars; (void)s_free; (void)s_free1;
+  add(&s_pills);
+  add(&s_bars);
+  add(&s_free);
+  add(&s_free1);
+}
+
+void ViewManager::tune(const char* stationName, uint16_t idx, uint16_t count, int8_t dir) {
+  s_tune.setStation(stationName, idx, count, dir);
+  if (!_tuning) {
+    _tuning = true;
+    _viewStarted = false;
+    _fullRedraw = true;
+  }
+}
+
+void ViewManager::tunePhase(TuneView::Phase p) { s_tune.setPhase(p); }
+
+void ViewManager::endTune() {
+  if (!_tuning) return;
+  _tuning = false;
+  _viewStarted = false;
+  _fullRedraw = true;
+  _shownMs = millis();
 }
 
 uint8_t ViewManager::add(View* v) {
@@ -56,6 +82,7 @@ uint8_t ViewManager::add(View* v) {
 
 void ViewManager::show(uint8_t idx) {
   if (idx >= _count) return;
+  _tuning = false;
   _cur = idx;
   _viewStarted = false;
   _fullRedraw = true;
@@ -86,10 +113,11 @@ void ViewManager::tick() {
 
 #if VISUAL_CYCLE_S > 0
   if (_shownMs == 0) _shownMs = now;
-  if (_count > 1 && now - _shownMs >= VISUAL_CYCLE_S * 1000UL) next();
+  if (_count > 1 && !_tuning && now - _shownMs >= VISUAL_CYCLE_S * 1000UL) next();
 #endif
 
-  View* v = _views[_cur];
+  if (_tuning && s_tune.done()) endTune();
+  View* v = _tuning ? (View*)&s_tune : _views[_cur];
   if (!_viewStarted) { if (!_startView(v)) return; _viewStarted = true; }
   if (_fullRedraw) { dsp.fillScreen(VIS_BG_COLOR); _fullRedraw = false; }
 

@@ -21,6 +21,14 @@
     true = our full-screen spectrum bars replace yoRadio's player page. */
 #define VISUAL_PLAYER     true
 #define VIS_AGC_SPEED     0.016f            /*  tuned in tools/visualizer-lab.html */
+#define VISUAL_CYCLE_S    0                 /*  views change only with the knob button */
+
+/*  Knob: KY-040 rotary encoder (src/visual/Tuner.cpp). Turn = station, push = next view.
+    Not yoRadio's ENC_BTNL/BTNR (that would turn the volume, read on the blocked core 1). */
+#define TUNE_ENC_CLK      15                /*  -> CLK (J1-8)  */
+#define TUNE_ENC_DT       16                /*  -> DT  (J1-9)  */
+#define TUNE_ENC_SW       17                /*  -> SW  (J1-10) */
+#define TUNE_ENC_PWR      18                /*  -> +   (J1-11), driven HIGH: both 3V3 pins are taken */
 
 /*  I2S DAC (PCM5102)  */
 #define I2S_DOUT          6                 /*  -> DAC DIN  (J1-6) */

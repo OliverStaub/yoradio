@@ -1,4 +1,6 @@
+<!DOCTYPE html>
 <title>Visualizer Construction Set</title>
+<meta name="claude:search" content="A browser twin of a small round radio display for tuning music visualizations. Pick a view type such as spectrum bars, a flowing line, iOS-style pill bars or a station-change screen where a glass fills while the station loads, move sliders, and copy the C++ export. Dark instrument-bench look with a round simulated screen.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -22,6 +24,7 @@
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { height: 100%; }
 body {
   background: var(--bg); color: var(--fg); font-family: var(--font-ui); font-size: 14px;
@@ -124,6 +127,15 @@ details.sec[open] > summary { border-bottom: 1px solid var(--line); }
       <div><small>Device est.</small><b id="rDev">–</b></div>
       <div><small>Avg level</small><b id="rLvl">–</b></div>
     </div>
+    <div class="source" id="knobBox" hidden>
+      <div class="row">
+        <strong>Knob</strong>
+        <button class="btn" id="turnL" aria-label="Turn the knob one click left">◀ Turn left</button>
+        <button class="btn" id="turnR" aria-label="Turn the knob one click right">Turn right ▶</button>
+        <span class="hint" id="knobInfo" aria-live="polite"></span>
+      </div>
+      <div class="hint">Every click shows the next station from stations.csv. Once the knob rests, the simulated radio connects and the glass fills. The arrow keys turn the knob too. When the glass is full, the radio goes back to the wave look.</div>
+    </div>
     <div class="source">
       <div class="row">
         <div class="seg" role="group" aria-label="Audio source">
@@ -212,6 +224,14 @@ const DEFAULTS = {
   fillTop: '#2c78b0', fillBottom: '#0a2440',
   // effects
   trail: 0, halo: 0, haloStrength: 0.35,
+  // pills (iOS style)
+  pillCount: 5, pillW: 14, pillGap: 10, pillMinH: 14, pillMaxH: 110, pillY: 120, pillGradient: false, pillBassCenter: false,
+  // tune screen (glass)
+  tMargin: 18, tTextY: 0, tWaveAmp: 4, tWaveLen: 90, tWaveSpeed: 0.8, tSurfaceH: 2, tFillHz: 1.6,
+  tAreaFill: true, tSlosh: 10, tSloshHz: 1.0, tSloshDamp: 0.15, tShowCount: true,
+  tConnectTau: 1.2, tConnectMax: 0.7, tConnectedLvl: 0.85, tHoldMs: 500, tFailMs: 1500, tSettleMs: 400,
+  tText: '#a8ffb4', tLiquid: '#39e26a', tSurface: '#a8ffb4',
+  simConnect: 1.2, simAudio: 0.4, simFail: false,
   // device
   fpsCap: 30, simulateDevice: true, spiMHz: 80, rgb565: true, cycle: 0,
 };
@@ -219,18 +239,22 @@ const DEFAULTS = {
 const TYPES = [
   { id: 'bars',   name: 'Bars',       desc: 'Towers + flying tips', fw: true },
   { id: 'line',   name: 'Line',       desc: 'Line, optional mirror', fw: true },
+  { id: 'pills',  name: 'Pills',      desc: 'iOS-style 5 bars', fw: true },
+  { id: 'tune',   name: 'Tune',       desc: 'Station change, glass fills', fw: true },
   { id: 'radial', name: 'Radial',     desc: 'Bars around the circle', fw: false },
   { id: 'ring',   name: 'Ring',       desc: 'Pulsing circle outline', fw: false },
   { id: 'scope',  name: 'Scope',      desc: 'Raw waveform', fw: false },
 ];
 
-// Built-in looks. The first four match the firmware views 1:1.
+// Built-in looks. The ones marked (fw) match the firmware views 1:1.
 const BUILTIN = {
   'bars (fw)':  { type: 'bars' },
   'wave (fw)':  { type: 'line', edgeFade: true, roundMask: true, lineY: 117, amplitude: 105, motion: 'spring', springHz: 1.8, damping: 0.55, agc: 0.016,
                   blur: 0.6, blurPasses: 2, gamma: 0.8, softLimit: 0.6, c1: '#a8ffb4', c2: '#39e26a' },
   'free (fw)':  { type: 'line', blur: 0.5 },
   'free1 (fw)': { type: 'line', blur: 0.5, mirror: false },
+  'pills (fw)': { type: 'pills', motion: 'spring', springHz: 3.5, damping: 0.45, gamma: 0.9, agc: 0.016, c1: '#a8ffb4', c2: '#39e26a' },
+  'tune (fw)':  { type: 'tune' },
   'halo ring':  { type: 'ring', motion: 'spring', springHz: 2.5, damping: 0.5, blur: 0.6, blurPasses: 2, halo: 3, haloStrength: 0.3,
                   trail: 0.55, c1: '#9fdcff', c2: '#3a6fd8', ringFill: true },
   'sunburst':   { type: 'radial', bands: 32, gradient: 'band', c1: '#7fd0ff', c2: '#8f7bff', trail: 0.35, caps: true },
@@ -241,9 +265,10 @@ const BUILTIN = {
 };
 
 /* Control schema. `fw` = already a firmware setting, `new` = would need porting. `show` limits a control to some view types. */
-const ALL = ['bars','line','radial','ring','scope'];
+const ALL = ['bars','line','radial','ring','scope','pills','tune'];
+const notTune = ALL.filter(t => t !== 'tune');
 const SECTIONS = [
-  { id: 'spectrum', title: 'Spectrum', note: 'how sound becomes 0..1 levels', ctrls: [
+  { id: 'spectrum', title: 'Spectrum', note: 'how sound becomes 0..1 levels', show: notTune, ctrls: [
     { k: 'bands', label: 'Bands / towers', min: 6, max: 64, step: 1, fw: 1, help: 'More bands give finer detail and a busier picture.' },
     { k: 'fftSize', label: 'FFT size', type: 'select', opts: [256, 512, 1024, 2048], fw: 1, help: 'Bigger gives sharper bass but reacts later.' },
     { k: 'fMin', label: 'Lowest Hz', min: 20, max: 200, step: 5, fw: 1 },
@@ -252,17 +277,17 @@ const SECTIONS = [
     { k: 'target', label: 'Average height', min: 0.1, max: 0.8, step: 0.01, fw: 1, help: 'Where an average band sits. 0.5 is the middle.' },
     { k: 'range', label: 'Dynamic range dB', min: 10, max: 60, step: 1, fw: 1, help: 'Higher is calmer with smaller differences. Lower is punchier.' },
     { k: 'agc', label: 'Auto gain speed', min: 0.002, max: 0.1, step: 0.002, fw: 1 },
-    { k: 'gamma', label: 'Gamma', min: 0.4, max: 2, step: 0.05, fw: 'line', help: 'Below 1 lifts quiet parts and flattens peaks. Above 1 gives spikier peaks.' },
-    { k: 'softLimit', label: 'Soft limit (flat tops)', min: 0, max: 0.95, step: 0.05, fw: 'line', help: '0 is off. Peaks above this level get squashed.' },
-    { k: 'blur', label: 'Neighbour blur', min: 0, max: 1, step: 0.05, fw: 'line', help: 'Blends each band with its neighbours for a smoother shape.' },
-    { k: 'blurPasses', label: 'Blur passes', min: 1, max: 4, step: 1, fw: 'line' },
+    { k: 'gamma', label: 'Gamma', min: 0.4, max: 2, step: 0.05, fw: ['line', 'pills'], help: 'Below 1 lifts quiet parts and flattens peaks. Above 1 gives spikier peaks.' },
+    { k: 'softLimit', label: 'Soft limit (flat tops)', min: 0, max: 0.95, step: 0.05, fw: ['line', 'pills'], help: '0 is off. Peaks above this level get squashed.' },
+    { k: 'blur', label: 'Neighbour blur', min: 0, max: 1, step: 0.05, fw: 'line', show: m => m.type !== 'pills', help: 'Blends each band with its neighbours for a smoother shape.' },
+    { k: 'blurPasses', label: 'Blur passes', min: 1, max: 4, step: 1, fw: 'line', show: m => m.type !== 'pills' },
   ]},
-  { id: 'motion', title: 'Motion', note: 'how fast things move', ctrls: [
+  { id: 'motion', title: 'Motion', note: 'how fast things move', show: notTune, ctrls: [
     { k: 'motion', label: 'Motion model', type: 'select', opts: ['attack', 'spring'], fw: 1, help: 'With attack, values rise fast and fall at a steady rate, like the bars. Spring flows and slightly overshoots.' },
     { k: 'attackTau', label: 'Rise time s', min: 0.005, max: 0.4, step: 0.005, fw: 1, show: m => m.motion === 'attack' },
     { k: 'release', label: 'Fall speed (heights/s)', min: 0.05, max: 3, step: 0.05, fw: 1, show: m => m.motion === 'attack' },
-    { k: 'springHz', label: 'Spring speed Hz', min: 0.5, max: 10, step: 0.1, fw: 'line', show: m => m.motion === 'spring' },
-    { k: 'damping', label: 'Damping', min: 0.15, max: 1.5, step: 0.05, fw: 'line', show: m => m.motion === 'spring', help: 'Below 1 is bouncy and flowing. 1 settles without overshoot.' },
+    { k: 'springHz', label: 'Spring speed Hz', min: 0.5, max: 10, step: 0.1, fw: ['line', 'pills'], show: m => m.motion === 'spring' },
+    { k: 'damping', label: 'Damping', min: 0.15, max: 1.5, step: 0.05, fw: ['line', 'pills'], show: m => m.motion === 'spring', help: 'Below 1 is bouncy and flowing. 1 settles without overshoot.' },
   ]},
   { id: 'tips', title: 'Tips', note: 'the caps that fly off', show: ['bars','radial'], ctrls: [
     { k: 'caps', label: 'Show tips', type: 'bool', fw: 'bars' },
@@ -274,7 +299,40 @@ const SECTIONS = [
     { k: 'kickGain', label: 'Throw strength', min: 0, max: 1.2, step: 0.05, fw: 'bars' },
     { k: 'kickCooldown', label: 'Throw cooldown s', min: 0, max: 10, step: 0.5, fw: 'bars' },
   ]},
-  { id: 'shape', title: 'Shape', note: 'geometry of the view', ctrls: [
+  { id: 'pills', title: 'Pills', note: 'iOS Now Playing bars', show: ['pills'], ctrls: [
+    { k: 'pillCount', label: 'Pills', min: 1, max: 15, step: 2, fw: 'pills', help: 'Odd only, so one pill sits on the centre line. The bands are split into this many groups, and each pill follows the loudest band of its group.' },
+    { k: 'pillW', label: 'Width px', min: 4, max: 30, step: 1, fw: 'pills' },
+    { k: 'pillGap', label: 'Gap px', min: 0, max: 30, step: 1, fw: 'pills' },
+    { k: 'pillMinH', label: 'Height in silence px', min: 2, max: 60, step: 1, fw: 'pills', help: 'Same as the width gives a round dot.' },
+    { k: 'pillMaxH', label: 'Max height px', min: 20, max: 230, step: 1, fw: 'pills' },
+    { k: 'pillY', label: 'Centre y', min: 40, max: 200, step: 1, fw: 'pills' },
+    { k: 'pillGradient', label: 'Tips fade to the second color', type: 'bool', fw: 'pills' },
+    { k: 'pillBassCenter', label: 'Bass in the middle', type: 'bool', fw: 'pills', help: 'Off: bass to treble from left to right. On: bass in the middle, higher groups alternate outwards (3-1-0-2-4).' },
+  ]},
+  { id: 'tune', title: 'Tune screen', note: 'the glass shown while a station loads', show: ['tune'], ctrls: [
+    { k: 'tMargin', label: 'Text margin px', min: 0, max: 50, step: 1, fw: 'tune', help: 'Wrapping width is 240 minus twice this. Big font on up to 2 lines, otherwise small font on up to 3.' },
+    { k: 'tTextY', label: 'Text offset y', min: -60, max: 60, step: 1, fw: 'tune' },
+    { k: 'tWaveAmp', label: 'Surface wobble px', min: 0, max: 15, step: 0.5, fw: 'tune', help: '0 is a flat surface. The wobble fades out near empty and full.' },
+    { k: 'tWaveLen', label: 'Wobble length px', min: 20, max: 240, step: 5, fw: 'tune' },
+    { k: 'tWaveSpeed', label: 'Wobble speed Hz', min: 0, max: 3, step: 0.05, fw: 'tune' },
+    { k: 'tSurfaceH', label: 'Surface line px', min: 0, max: 6, step: 1, fw: 'tune' },
+    { k: 'tShowCount', label: 'Show "3 / 26"', type: 'bool', fw: 'tune' },
+    { k: 'tAreaFill', label: 'Level = share of the area', type: 'bool', fw: 'tune', help: 'On: 10 % means 10 % of the round glass is covered. Off: 10 % of the height, which is a thin sliver at the round bottom.' },
+    { k: 'tSlosh', label: 'Slosh px', min: 0, max: 40, step: 1, fw: 'tune', help: 'The surface tilts in the turn direction and swings back. Visible while there is liquid. 0 is off.' },
+    { k: 'tSloshHz', label: 'Slosh speed Hz', min: 0.3, max: 3, step: 0.05, fw: 'tune' },
+    { k: 'tSloshDamp', label: 'Slosh damping', min: 0.03, max: 1, step: 0.01, fw: 'tune', help: 'Low swings several times. 1 settles without swinging.' },
+    { k: 'tFillHz', label: 'Level speed', min: 0.3, max: 5, step: 0.1, fw: 'tune', help: 'How quickly the liquid follows its target. A new click drains it at the same speed.' },
+    { k: 'tConnectTau', label: 'Connect creep s', min: 0.2, max: 5, step: 0.1, fw: 'tune', help: 'While connecting, the level creeps towards the max below. Bigger is slower.' },
+    { k: 'tConnectMax', label: 'Connect max level', min: 0.1, max: 0.95, step: 0.05, fw: 'tune' },
+    { k: 'tConnectedLvl', label: 'Level when connected', min: 0.3, max: 1, step: 0.05, fw: 'tune', help: 'The stream is connected and waiting for the first audio.' },
+    { k: 'tHoldMs', label: 'Full glass hold ms', min: 0, max: 3000, step: 50, fw: 'tune' },
+    { k: 'tFailMs', label: 'Failed station shown ms', min: 300, max: 5000, step: 100, fw: 'tune' },
+    { k: 'tSettleMs', label: 'Knob rest before connect ms', min: 100, max: 1500, step: 50, fw: 'tune', help: 'TUNE_SETTLE_MS. Spinning past stations does not connect to them.' },
+    { k: 'simConnect', label: 'Sim: connect time s', min: 0.1, max: 6, step: 0.1, fw: 'sim', help: 'Real stations take about 0.3 to 3 s.' },
+    { k: 'simAudio', label: 'Sim: time to first audio s', min: 0, max: 3, step: 0.1, fw: 'sim' },
+    { k: 'simFail', label: 'Sim: station fails', type: 'bool', fw: 'sim' },
+  ]},
+  { id: 'shape', title: 'Shape', note: 'geometry of the view', show: ['bars','line','radial','ring','scope'], ctrls: [
     { k: 'barStyle', label: 'Tower style', type: 'select', opts: ['solid', 'blocks', 'dots'], fw: 'new', show: ['bars'] },
     { k: 'gap', label: 'Gap px', min: 0, max: 10, step: 1, fw: 'bars', show: ['bars'] },
     { k: 'spanW', label: 'Total width px', min: 80, max: 240, step: 2, fw: 'bars', show: ['bars'] },
@@ -303,17 +361,20 @@ const SECTIONS = [
   ]},
   { id: 'color', title: 'Color', note: 'shown as RGB565, like on the device', ctrls: [
     { k: 'bg', label: 'Background', type: 'color', fw: 1 },
-    { k: 'c1', label: 'Main color (tops, line)', type: 'color', fw: 1 },
-    { k: 'c2', label: 'Second color (bottoms, mirror)', type: 'color', fw: 1 },
+    { k: 'tText', label: 'Text', type: 'color', fw: 'tune', show: ['tune'] },
+    { k: 'tLiquid', label: 'Liquid', type: 'color', fw: 'tune', show: ['tune'] },
+    { k: 'tSurface', label: 'Surface line', type: 'color', fw: 'tune', show: ['tune'] },
+    { k: 'c1', label: 'Main color (tops, line)', type: 'color', fw: 1, show: notTune },
+    { k: 'c2', label: 'Second color (bottoms, mirror)', type: 'color', fw: 1, show: notTune },
     { k: 'capColor', label: 'Tip color', type: 'color', fw: 1, show: ['bars', 'radial'] },
-    { k: 'gradient', label: 'Color mode', type: 'select', opts: ['solid', 'height', 'band', 'hue'], fw: 'new',
+    { k: 'gradient', label: 'Color mode', type: 'select', opts: ['solid', 'height', 'band', 'hue'], fw: 'new', show: m => m.type !== 'tune' && m.type !== 'pills',
       help: 'Height fades from the second color at the bottom to the main color at the top. Band fades from left to right. Hue gives a rainbow that starts at the main color.' },
     { k: 'hueSpread', label: 'Hue spread °', min: 0, max: 360, step: 5, fw: 'new', show: m => m.gradient === 'hue' },
     { k: 'hueSpeed', label: 'Hue drift °/s', min: -120, max: 120, step: 1, fw: 'new', show: m => m.gradient === 'hue' },
     { k: 'fillTop', label: 'Fill near line', type: 'color', fw: 'new', show: m => (m.type === 'line' && m.fill) || (m.type === 'ring' && m.ringFill) },
     { k: 'fillBottom', label: 'Fill deep end', type: 'color', fw: 'new', show: m => m.type === 'line' && m.fill },
   ]},
-  { id: 'effects', title: 'Effects', note: 'glow and afterglow', ctrls: [
+  { id: 'effects', title: 'Effects', note: 'glow and afterglow', show: ['bars','line','radial','ring','scope'], ctrls: [
     { k: 'trail', label: 'Trails (afterglow)', min: 0, max: 0.95, step: 0.05, fw: 'new', help: 'The last frame fades out instead of being cleared. On the device this costs one pass over the frame.' },
     { k: 'halo', label: 'Halo width px', min: 0, max: 10, step: 1, fw: 'new', help: 'A wider, dimmer copy is drawn underneath, which gives a cheap glow the device can do too.' },
     { k: 'haloStrength', label: 'Halo strength', min: 0.05, max: 0.9, step: 0.05, fw: 'new', show: m => m.halo > 0 },
@@ -669,6 +730,211 @@ function drawScope() {
   ctx.strokeStyle = horizontalStroke(cfg.c1, cfg.edgeFade); ctx.lineWidth = cfg.thickness; ctx.stroke(p);
 }
 
+const FONTS = {"FreeSansBold18pt7b":{"b":"/////////uc5znOAD///+Pj/x/4/8f+P/H3Bzg5wcAPDgDx4A8eAOHgHhwf//3//9///f//w8OAPDgDx4A8eAOHg///P//z//8///Bw8A8OAPHgDx4A4eAOHgABgAH+AP/wP/8P//Pzfnxn7wx94Y++MAf2AH/AB/8Af/gB/4AP+AGfgDH/hj/wx/8Y+/N+f//H//A//AH+AAYAAMAAGAA8AHAH+AOAf+A4A/8BwDw8HAHA4OAOBw4AcDjwA8PHAA/8cAB/44AB/jgAA8HD4AAcf8AA5/8ADj/4AHPB4AccBwAw4DgDhwHAGDweAcD/4BwH/wDgH/AOAD4AB8AAf4AD/wAP/gB8eAHx4AfHgB+eAD7wAH+AAPwAB+AAf8PD/48fnzz8P+Pg/4+B/j4D8PwPwfj/h//+D//8H/n4H8Pz////9znAHh4PDweHg8Hh4PB4eDweDweDweDweDwOB4PB4Hg8DgeBwPA4HgPA4HgeDwPB4PA8Hg8DweDweDweDweDweHg8Hg8PB4eDwcHg4PAABgBgBgduf+P8DwH4H4OcEIADwAPAA8ADwAPAA8D//////////wPAA8ADwAPAA8ADwP///4xjN7D/////8P///4ABgcDAYHA4GAwOBgMBgcDAYDA4GAwOBwMBgcDAAAfwD/4P/4f/x+Pz4PnwffAf+A/8B/4D/wH/gP/Af+A/8B/4D/wH3wfPg+fj8f/w//g/+AfwAAHA8DwfH/////8HwfB8HwfB8HwfB8HwfB8HwfB8HwfAB/AP/g//j//n4/fg/+A/8B/4D4AHwAfgA+AD8APwB/AH8AfgB+AHwAfAA+AD//3//v//f/+AB+AP/A//D//Pw/fA++B98D4AHwAfAA+AP4AfwA/wAPwAPwAP/Af+A/+D98Pz//j/+D/4B/AAAPwA/AH8AfwD/Ad8B3wOfA58HHwYfDh8cHxgfOB8//////////8AfAB8AHwAfAB8AHwf/w//j//H/+PAAeAA4ABwAHnwP/4f/4//58PwAPwAPgAfAA+AB/4D/wP/w/P/8f/4P/AH4AAD+AP/gf/w//4+H58D58AD4AD4+D7/j//z//7+H78D/4B/4B/4B/4B94B98D5+H4//wf/wP/AD8AD///////////AA8AD4APgAeAB8ADwAPgAeAB8ADwAPgAfAA8AD4AHwAPgAeAB8AD4AHwAPgAAH4Af8D/8H/8fD88D54DzwHngfHh8H/wH/A//j8fnwffAf+A/8B/4D/4P3w/P/+P/4P/gH8AAH4A/8D/8P/8fj9+D74D3wH/gP/Af+A/+D9+P7//z//j/fB8+AB4AD3wPnw+P/8P/wP/AH4AD///+AAAAAAH///8D///+AAAAAAH///8Yzm9gAAMAA8AH8A/8D/wf+D/wD+ADwAD+AD/wAf+AH/wA/8AH8AB8AAMD///////////AAAAAAAAAAAP//////////8MAAPAAP4AP/AD/wAf+AD/wAfwADwAfwD/wf+D/4P/AP4APAAMAAAAfwB/8D//H//H4/vwP/gH/gH/gHwAPwAfwA/gB/AD+AH8AHwAPgAPAAPAAAAAAAAPgAPgAPgAPgAPgAAAf8AAA//wAA///AAfgH8APgAfgHgAB8DwAAPB4D4548D/eOOB//Dng+HwdwOA8HcHgPB+BwDgfgcA4H4OAOB+DgHg/g4BwO4OA8HuDwPDzw8Px8cH//+Hg/z/A8HwfAPgAAAB8AAAAPwAEAB/APAAP//wAA//8AAB/4AAB+AAB/AAB/AAD/AAD/gAH/gAH/gAH3wAPnwAPnwAPj4AfD4AfD4AfB8A+B8A+B8A//+B//+B///B///D4AfD4Afj4APnwAPnwAP3wAH//8D//w//+P//z4B++APvgD74A++APvgD74B8//+P//D//4///PgH74Ae+AH/gB/4Af+AH/gD7//+///P//j//gAP8AB/+AP//A///D+B+H4B+fgB8+AB98AD/wAAPgAAfAAA+AAB8AAD4AAHwAAPgAAPgAffAA+/AD8/APx/A/h//+B//4A//AAf4A//wH//g//+H//4+A/nwB8+AH3wA++AH3wAf+AD/wAf+AD/wAf+AD/wAf+AD/wA/+AH3wA++APnwH8///H//w//8H/+AA///f//v//3//74AB8AA+AAfAAPgAHwAD4AB//8//+f//P//nwAD4AB8AA+AAfAAPgAHwAD////////////z///////////+AB8AD4AHwAPgAfAA+AB//7//3//v//fAA+AB8AD4AHwAPgAfAA+AB8AD4AHwAAAB/gAP/4Af/+A///B/A/j8Afn4AP3wAH3wAAPgAAPgAAPgAAPgD//gD//gD//gD//wAD3wAH3wAH34APz8Afx/B/w///wf/5wP/xwD/B/gB/4Af+AH/gB/4Af+AH/gB/4Af+AH/gB//////////////+AH/gB/4Af+AH/gB/4Af+AH/gB/4Af+AH/gB/4Af/////////////////////8AAHwAfAB8AHwAfAB8AHwAfAB8AHwAfAB8AHwAfAB8AH/gf+B/4H/gf+B/8P3/+P/wf+Afg+AH74A/PgH4+A/D4H4Pg/A+H4D4/APj4A+fgD78AP/gA//AD/+AP/4A/vwD8fgPg/A+B+D4H4PgPw+Afj4B/PgD8+AH74APw+AB8AD4AHwAPgAfAA+AB8AD4AHwAPgAfAA+AB8AD4AHwAPgAfAA+AB8AD4AHwAP//////////8D/AP//AP//AP//Af//gf//gf//gf//gf/7w9/7w9/7w9/7w9/5x9/555/555/555/555/4/x/4/x/4/x/4/x/4fx/4fh/4fh/4fh/4Ph/4Af/AH/4B/+Af/wH/8B//gf/4H//B/7wf++H/nx/58f+Pn/h5/4ff+D3/g//4H/+B//gP/4D/+Af/gD/4A/+AHwB/AAH/8AH//AP//wH8H8H4A/H4APz4AD58AB98AAf+AAP/AAH/gAD/wAB/4AA/8AAf+AAPvgAPnwAHz8AH4/AH4P4P4H//4A//4AP/4AA/gAD//B//4//+f//vgP/wD/4A/8Af+AP/AH/gH/wH7//9//8//8f/4PgAHwAD4AB8AA+AAfAAPgAHwAD4AB8AAAB/AAH/8AH//AP//wH8H8H4A/H4APz4AD58AB98AAf+AAP/AAH/gAD/wAB/4AA/8AAf+AEPvgHPnwH/z8B/4/Af4P4P8H//+A///gP/74A/w4AAAID//wf//j//+f//z4A/fAD74AffAD74AffADz4A+f//j//4f//D//8fAPz4A+fAHz4A+fAHz4A+fAHz4A+fAHz4A/fAD8AH+AH/8D//h//8fg/PwH74A++APvgAD8AA/wAH/8A//4H//AP/4AH/AAPwAB/4Af+AH/wD/+B+f//j//wf/wA/wP////////////AfAAPgAHwAD4AB8AA+AAfAAPgAHwAD4AB8AA+AAfAAPgAHwAD4AB8AA+AAfAAPgAHwAD4A+AH/gB/4Af+AH/gB/4Af+AH/gB/4Af+AH/gB/4Af+AH/gB/4Af+AH/gB/4Af+AH/gB98A+fgfj//w//8D/8AP8D4APvgA+fAH58AfHwB8PgHw+A+D4D4HgPgfB8B8HwDwfAPh4A+PgD4+AHjwAfPAB98AD3gAP+AA/4AB/AAH8AAfwAA+AAD4AD4B8A/+AfgPvwH4D58D+A+fA/gfnwP4Hx8D/B8Pg/wfD4e8Hg+HnD4Hh5w+B4eePgfHnjwHzx48A88OfAPPD3wDzw94A+8PeAH+D3gB/gf4Af4H8AD+B/AA/gfwAPwD4AD8A+AAfAPgP4B+fgH4/A/D8D4H4fgfj8A/PwB9+AH/wAP/AA/4AB/AAD8AAfwAB/gAP+AA/8AH34A/PgD4/Afh8B8H4PwPx+A/H4B+/AH8PwB/+APnwD8/AfD4H4fg+B8HwPx8A+PgH74AffAD/wAP+AA/gAH8AAfAAD4AAfAAD4AAfAAD4AAfAAD4AAfAAD4AAfAAP////////////AAfgAfgAfgAPwAPwAPwAP4AH4AH4AH4AH8AD8AD8AD8AB+AB+AB+AB/AA////////////8//////j4+Pj4+Pj4+Pj4+Pj4+Pj4+Pj4+Pj4+Pj/////4DgGAYBwDAMA4BgGAcAwDAMA4BgGAcAwDAOAYBgHAcD/////Hx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fH/////8D4AfgB+AP8A/wD3geeB54PDw8PDweeB54HnAP8A///////////vjw8ODgB/gH/4P/8f/+fB++A+AA+AH+D/+P/+f4+/A++A++B+/D+//+f/+P+/H4/PgAPgAPgAPgAPgAPgAPgAPn4Pv8P//P//P4fvwPvwP/gH/gH/gH/gH/gH/wP/wPv4fv//P//Pv8Pn4AA/AH/g//h//n4fvgf+A/8AD4AHwAPgAfAA+A++B9+H5//j/+D/4A/AAAA+AAfAAPgAHwAD4AB8AA+B8fD/vj//z//7+P98B/+A/+AP/AH/gD/wB/4A/+A/fAfvw/z//4//8P++D8fAfgB/4D/+D/+H4fHwPPgPvgHv//v//v//vgAPgAPwPn4fn//D/+B/8AfwAPx/P8/z4Pg+P+/7/j4Pg+D4Pg+D4Pg+D4Pg+D4Pg+D4AHx8P98//8//9+H98D/8D/4B/4B/4B/4B/4B/8D98D9+H9//8//8f98Hx8AB8AB/8D9+H5//w//gH+APgAfAA+AB8AD4AHwAPgAfHw+/5//7//38P/wP/Af+A/8B/4D/wH/gP/Af+A/8B/4D/wH/gP/AfA///wAB///////////////8A+fPnwAAAfPnz58+fPnz58+fPnz58+fPnz///++PgAfAA+AB8AD4AHwAPgAfA++D58Pz4/Hz8PnwffA/+B/8D/8H/4P34fHw+Hx8Pz4PnwfvgffA/A/////////////////////8D4+D8ff5/z////f////8P4f/g/B/4HwP/A+B/4HwP/A+B/4HwP/A+B/4HwP/A+B/4HwP/A+B/4HwP/A+B/4HwPgPj4ff8//9//7+H/4H/gP/Af+A/8B/4D/wH/gP/Af+A/8B/4D/wH/gPgA/gB/8B//B//x/D8+A+/Af/AH/gD/wB/4A/8Af/AfvgPn4fx//wf/wH/wA/gAPj4Pv+P//P//P4fvwPvwP/gH/gH/gH/gH/gH/wP/wPv4fv//P//Pv8Pj4PgAPgAPgAPgAPgAPgAPgAAB+Ph/3x//5//9/H++A//Af/AH/gD/wB/4A/8Af/AfvgP34P5//8//+H/fB+PgAHwAD4AB8AA+AAfAAPgAHz4/3/////h+D4HwPgfA+B8D4HwPgfA+B8D4AAH8A/+D/+H/+fh8+B5+AD/gD/8H/+D/8A/8AH/wH3wfv/+P/8P/wH+AD4fD4fD5////z4fD4fD4fD4fD4fD4fz+Pw++A/8B/4D/wH/gP/Af+A/8B/4D/wH/gP/Af+A/8D/8P///3//n/fH4+B8B8+A+fAfHwfD4Ph8HweDwPj4Hx8B48A+eAffAHvAD/gB/wAfwAP4AH8AB8AA/B8D74PgffB+Hz4Pw+PD+Hx8fw8Pj/Ph8d58HnvPg+854H3nPAe4/4D3H+Af4/wD/D+APwfwB+D8APwfgA+D8AD8H58H5+Pw+PgffgffAP+AH+AH8AD4AH8AP+AP+AffA/fg+Ph+Px8H78D4fAPvgPn4Hx8D4+D4fB8Hw+D4eA8fAfPAPngD3wB/wA/4AP8AH8AB+AA/AAfAAPgAHgAHwAf4AP4AH4AD4AB//n/+f/5//gB+APwB+APwA/AH4A/AH4A/AH4A/gD//////////weHx+Px4PB4PB4PB4PB4PD5+PB+D4PB4PB4PB4PB4PB4Px+HweA////////////////4PB8Ph+DweDweDweDweDweDwfB+Dx+fDweDweDweDweDx+Ph8PAAPAD+D/4eH/wPwA8A","g":[[0,0,0,10,0,1],[0,5,25,12,4,-24],[16,13,9,17,2,-25],[31,20,24,19,0,-23],[91,19,29,19,0,-25],[160,29,25,31,1,-24],[251,22,25,25,2,-24],[320,5,9,9,2,-25],[326,9,33,12,1,-25],[364,9,33,12,1,-25],[402,12,11,14,0,-25],[419,16,16,20,2,-15],[451,5,11,9,2,-4],[458,9,4,12,1,-10],[463,5,5,9,2,-4],[467,9,25,10,0,-24],[496,17,25,19,1,-24],[550,10,25,19,3,-24],[582,17,25,19,1,-24],[636,17,25,19,1,-24],[690,16,25,19,2,-24],[740,17,25,19,1,-24],[794,18,25,19,1,-24],[851,17,25,19,1,-24],[905,17,25,19,1,-24],[959,17,25,19,1,-24],[1013,5,18,9,2,-17],[1025,5,24,9,2,-17],[1040,18,17,20,1,-16],[1079,17,12,20,2,-13],[1105,18,17,20,1,-16],[1144,18,26,21,2,-25],[1203,32,31,34,1,-25],[1327,24,26,24,0,-25],[1405,20,26,25,3,-25],[1470,23,26,25,1,-25],[1545,21,26,25,3,-25],[1614,19,26,23,3,-25],[1676,17,26,22,3,-25],[1732,24,26,27,1,-25],[1810,20,26,26,3,-25],[1875,5,26,11,3,-25],[1892,16,26,20,1,-25],[1944,22,26,25,3,-25],[2016,17,26,22,3,-25],[2072,24,26,30,3,-25],[2150,20,26,26,3,-25],[2215,25,26,27,1,-25],[2297,19,26,24,3,-25],[2359,25,27,27,1,-25],[2444,21,26,25,3,-25],[2513,20,26,24,2,-25],[2578,19,26,23,2,-25],[2640,20,26,26,3,-25],[2705,22,26,23,1,-25],[2777,32,26,34,1,-25],[2881,22,26,24,1,-25],[2953,21,26,22,1,-25],[3022,19,26,21,1,-25],[3084,8,33,12,2,-25],[3117,10,25,10,0,-24],[3149,8,33,12,1,-25],[3182,16,15,20,2,-23],[3212,21,3,19,-1,5],[3220,7,5,9,1,-25],[3225,18,19,20,1,-18],[3268,18,26,22,2,-25],[3327,17,19,20,1,-18],[3368,19,26,22,1,-25],[3430,18,19,20,1,-18],[3473,10,26,12,1,-25],[3506,18,26,21,1,-18],[3565,17,26,21,2,-25],[3621,5,26,10,2,-25],[3638,7,33,10,0,-25],[3667,17,26,20,2,-25],[3723,5,26,9,2,-25],[3740,27,19,31,2,-18],[3805,17,19,21,2,-18],[3846,19,19,21,1,-18],[3892,18,26,22,2,-18],[3951,19,26,22,1,-18],[4013,11,19,14,2,-18],[4040,17,19,19,1,-18],[4081,9,23,12,1,-22],[4107,17,19,21,2,-18],[4148,19,19,19,0,-18],[4194,27,19,27,0,-18],[4259,18,19,19,1,-18],[4302,19,26,19,0,-18],[4364,16,19,18,1,-18],[4402,9,33,14,1,-25],[4440,3,33,10,4,-25],[4453,9,33,14,3,-25],[4491,15,6,18,1,-10]],"first":32,"last":126,"yAdv":42},"FreeSansBold12pt7b":{"b":"/////3ZmYP/w8/z/P89hmGAOcHODGP/3/7/8c4MYGMf/v/3/4xg5wc4OcAIAfg/4f+evuT3ID0A/AP8A/AX/J/k/6+/+P+B8AIAEADwGD8GB/DBzjAwxgc5gH8wD8wA8Z4AZ+AJ/gM5wEYYGOcGH+DB+DAeAB4AfwD/gPOA84D7gD8AHAD+Mf8zx/PD48Hj4+H/8P94fjv//ZgxzjnHHOOOOOOOOHHHDjhhww4ccOOOHHHHHHHHOOOccY4AQI1/zhxsUDgHAOAcP////+HAOAcA4AP/zNsD//8D/8AwwhhhhDDDCGGGEMMAfg/x/557w/w/w/w/w/w/w/w/w955/4/wPAAYcf//jx48ePHjx48ePHh+D/H/vn/D/DwDwDwHgPA+B4DwDgH/3/3/wHwf8/+8e8eAeA8B4B8AeAPAP8P8ff+f8H4ADwPgfB+G8J4zzHmPYe/////4HgPAeA8A/5/5/5wBgBvh/z/7x8A8A8A8A/h7/5/w/AA+D/H/nn/APeP/P/vn/D/D/D/D3n3/j/A+A/////4DgHAcB4DgPAcB4DwHgOA8B4DwADwP8f8eecOcOOcH4P8ee8P8P8P+ff+P8H4AfA/x/757w7w/w/w/59/8/8e8A7x5/5/wfAP/wAAAP///wAAAP/xFsABAHA/H8fg+A4A/AP4B/APAD//////AAAAAA//////AADgD8B/AP4B8A8H8fj+DwCAAfB/x/75/w/w8A8A8B4DwHgPAOAOAAAPAPAPAA/gAf/APA8DgBw4AHGD2Zh+xsccPDBh4YMPGBh4wYfGDDY447j9+MPPBwAAHAAAeAgB/+AB/AAAPgA+AD4AfwB/AHcA94DngOOB48HDw//D/+P/54DngPcA/wB//D/8//PD7we8HvD7/8/+P/zwe8D/A/wP8H//7/+/+AB+Af+D/8fD54H/gP8ADwAPAA8ADwAPAA+A94H3w+P/4f/Afw/+H/4//ng+8D3gf8B/gP8B/gP8B/gP8D/ge8H3/8//H/gP/3/7/94A8AeAPAH/z/5/88AeAPAHgDwB//////wP//////APAPAPAP/v/v/vAPAPAPAPAPAPAPAAPwD/w//j4feAd4APAA8ADwf/B/8H/wB3gHfA8+Hz/7D/sD4/A/wP8D/A/wP8D/A////////wP8D/A/wP8D/A/wP8Dw////////////AeA8B4DwHgPAeA8B4DwH+P8f4/x7/n/D4PA+8DzwePDw8eDzwPeA/wD/gP+A+8Dx4PDw8PDwePA88D7wHvAeA8B4DwHgPAeA8B4DwHgPAeA8B/////z4H/4P/w//h//D/+H/+f/87/53+zv93f78/35/nz/Pn+eP88f448DwH/A/8H/g/+H/w/3H+4/zn+c/x3+P/w/+H/wf+B/wP+A8A+AP/A//h8fHgPPAe8Af4A/wB/gD/AH+APeA88B48Ph//B/8A/gA/+P/7/+8H/A/wP8D/B//+//P/jwA8APADwA8APADwAAD4A/8D/+Hx8eA88B7wB/gD/AH+AP8Af4E94fzw/jw+H/8H/+D8YAAAP/4//z//PA+8B7wHvAe8Dz/+P/w//jwPPA88DzwPPA88DzwHw/Af+H/58PvA94APAB/AH/wP/gP+AHwAf4D3g+//j/4H8D/////8PAPAPAPAPAPAPAPAPAPAPAPAPAPAPDwP8D/A/wP8D/A/wP8D/A/wP8D/A/wP8D3h5/+P/A/AHAO8D3gecDjgceHhw4OHB54HOA5wHOAfgD8AfgB4APAB4BwOBzg8Hnh8PPD4eOHw4cPhw47nh53OBzucDnM4HOZwG4/APx+Afj8A/D4A+HgB4PADweA8Dzw+eHh54PPA/wD8AfgB4APAD8A/wH+B54PHjw8+D3gePAeeB54PDw8PHgeeA5wD/AH4AfgA8ADwAPAA8ADwAPAA8ADwP/////+AfAPAPAPAPgHgHgHgHwDwDwDwB//////wP///PPPPPPPPPPPPPPPPP//wMGBAwYEDBgQMGBAwYEDBv//zzzzzzzzzzzzzzzzz///wA8A8A8B+BuDnDnDDHDnDuBw/////OYwH4P/H/3h4A8D+f/fHvD3j7/8/+PPgPAHgDwB4A8Ae8P/n/7494P8H+D/B/g/49/+/+e+AA+D/n/3j/B/APAPAPB3j3/z/g+AAHgDwB4A8AePvP/v/3j/g/wf4P8H+D3j7/8/+PvAH4H+H/nxzwd/+//eAPADw5/8f8D4AD79+8efvzx48ePHjx48ePAeefvf/vH/B/g/wf4P8H/H3/5/8feAPAH/Hn/w/gDwDwDwDwDwD3z/7//5/w/w/w/w/w/w/w/w/w//8A////////8888AA88888888888888///4DwDwDwDwDwDw/x7zz3j/D/D/j/jzzxzx7w7w/////////////3j5/7+////Pj/Hh/jw/x4f48P8eH+PD/Hh/jw/x4e98/+//+f8P8P8P8P8P8P8P8P8PAPgf8f/PHvB/g/wf4P8HvHn/x/wPgA98f/P/3x7wf4P8H+D/B/x7/9/894eAPAHgDwB4AAD3n/3/7x/wf4P8H+D/B7x9/+f/H3gDwB4A8AeAPA8/f/+PDw8PDw8PDw8B+H/P/vD/gP8H/g/wH/D//n/h+Aeee//eeeeeeeffPA8P8P8P8P8P8P8P8P8P8f//f/PvDwe4OeHPHjjhxwd4O4HcB+A+AfAHAA8OHceHcfPefPebOObOO7OO78Hz8Hx8Hx8Hx4Dh4AePPHj3g7gfwHwB4B8B/A7w948eeHAPB7g54cceOOHnBzg7gfwH4D4A8AcAOAPAfAPgHgAP////wPB4PB4PB4PA/////AHPPOOOOOOOO88OOOOOOOPPHA///////w448ccccccccPPccccccc884AeA/gzzB/AeA=","g":[[0,0,0,7,0,1],[0,4,17,8,3,-16],[9,10,6,11,1,-17],[17,13,16,13,0,-15],[43,13,20,13,0,-17],[76,19,17,21,1,-16],[117,16,17,17,1,-16],[151,4,6,6,1,-17],[154,6,22,8,1,-17],[171,6,22,8,1,-17],[188,7,8,9,1,-17],[195,11,11,14,2,-10],[211,4,7,6,1,-2],[215,6,3,8,1,-7],[218,4,3,6,1,-2],[220,6,17,7,0,-16],[233,12,17,13,1,-16],[259,7,17,14,3,-16],[274,12,17,13,1,-16],[300,12,17,13,1,-16],[326,11,17,13,1,-16],[350,12,17,13,1,-16],[376,12,17,13,1,-16],[402,11,17,13,1,-16],[426,12,17,13,1,-16],[452,12,17,13,1,-16],[478,4,12,6,1,-11],[484,4,16,6,1,-11],[492,12,12,14,1,-11],[510,12,9,14,1,-9],[524,12,12,14,1,-11],[542,12,18,15,2,-17],[569,21,21,23,1,-17],[625,16,18,17,0,-17],[661,14,18,17,2,-17],[693,16,18,17,1,-17],[729,15,18,17,2,-17],[763,13,18,16,2,-17],[793,12,18,15,2,-17],[820,16,18,18,1,-17],[856,14,18,18,2,-17],[888,4,18,7,2,-17],[897,11,18,14,1,-17],[922,16,18,17,2,-17],[958,11,18,15,2,-17],[983,17,18,21,2,-17],[1022,15,18,18,2,-17],[1056,17,18,19,1,-17],[1095,14,18,16,2,-17],[1127,17,19,19,1,-17],[1168,16,18,17,2,-17],[1204,15,18,16,1,-17],[1238,12,18,15,2,-17],[1265,14,18,18,2,-17],[1297,15,18,16,0,-17],[1331,23,18,23,0,-17],[1383,15,18,16,1,-17],[1417,16,18,15,0,-17],[1453,13,18,15,1,-17],[1483,6,23,8,2,-17],[1501,7,17,7,0,-16],[1516,6,23,8,0,-17],[1534,12,11,14,1,-16],[1551,15,2,13,-1,4],[1555,4,3,6,0,-17],[1557,13,13,14,1,-12],[1579,13,18,15,2,-17],[1609,12,13,13,1,-12],[1629,13,18,15,1,-17],[1659,13,13,14,1,-12],[1681,7,18,8,1,-17],[1697,13,18,15,1,-12],[1727,12,18,14,2,-17],[1754,4,18,7,2,-17],[1763,6,23,7,0,-17],[1781,12,18,14,2,-17],[1808,4,18,6,2,-17],[1817,19,13,21,2,-12],[1848,12,13,15,2,-12],[1868,13,13,15,1,-12],[1890,13,18,15,2,-12],[1920,13,18,15,1,-12],[1950,8,13,9,2,-12],[1963,12,13,13,1,-12],[1983,6,15,8,1,-14],[1995,12,13,15,2,-12],[2015,13,13,13,0,-12],[2037,18,13,19,0,-12],[2067,13,13,13,0,-12],[2089,13,18,13,0,-12],[2119,10,13,12,1,-12],[2136,6,23,9,1,-17],[2154,2,22,7,2,-17],[2160,6,23,9,3,-17],[2178,12,5,12,0,-7]],"first":32,"last":126,"yAdv":29},"FreeSansBold9pt7b":{"b":"///+SH7v3790QBmGZ/3/MwzDM/7/mYZhkBAfH97/P4PA/B8J/P738eBAOBB8MMYgxkDGQHyAOZwBPgNjAmMEYww+CBwOAfg7g7g/AeA+Z3bj7hzzx/4/cP/0GGMcc444444YcMMGCGGDDjhxxxxxxjjjGEAhPkUoOHDn/+cOHPyc/8D8CMQjEIRiEYgAPj+d3H4/H4/H4/Hdz+PgCP/znOc5znOAPj+4/HA4HBwcHBwcD/f4PH/n5wcMDgcH5+d+PA4eHi4uTk6O//8ODg5/P5AYDef7ngcDgfH/58A+P5z8Duf738fj8d3v4+D//8Dg4GBwMDgcDA4HA4A/H+4/h+PPx/vP4fh/Pf4/AD4/vdx+Px/e/zuB+c/jwPwAB+D8AAfl4ACDx98MB4D4HwGA///AAA///ABwPwPgOH3x4IAAPj+4/HA4HBwcHA4AA4HAA/AP/B4OOAJw6WMZwhnGEcYzxjJj/nPcPAAf+AfwBwDwD4D4HYGcGcOMP+f+cGYH4HD/n/uD8H4P/z/3BuD8H4P/7/gfg/545wfgDgDgDgDgBwd48/4fgP+P/ODuDuB+B+B+B+B+DuDv/P+A///4HA4H+/3A4HA4H//4///4HA4H+/3A4HA4HA4AD4f547g+AcA4/x/gbg3jn9Dy4Pwfg/B+D////wfg/B+D8H4O//////4HBwcHBwcHB+fn53484O4c445w7g/A/g9w5w444c4O4ODg4ODg4ODg4ODg4P//+H/h/4f+H+x/s37N+zfs355+efnn55zg/h/D/H/P2fu/N+f8f4fw/g4Pgf8ePODuA/AfgPwH4DuDnjx/wPgA/5/7h/B+D8P/9/zgHAOAcA4AD4H/Hjzg7gPwH4D8B+G7j548f+D7gAj/j/zg7g7g7g7/z/zg7g7g7g7g8D8P+8fwfgH8H/A/APwdx7/h+P//xwOBwOBwOBwOBwOBwOD8H4Pwfg/B+D8H4Pwfx7/h8GBnDnDjDDDDnBmBmB+A8A8A8AYAYcO44ZxwzjzjNnGbMO2YNnwbPA8eB48Bw4DhgHDnjjnB+B+A8AcA8B+BnDnHDnDg4Pw5xxjDuDYHwHAOAcA4BwDg///A4ODwcHBweDg4H//4/+7u7u7u7u/whhCGEIQwhDCA/3d3d3d3d3/wGBw8PjZmY8P/wMw/H+44Dj+e7jue/57g4DgOA7z/vO4fh+H4fzv+7wAfP9x8DgcDgON/jwADgcDnd/u/j8fj8f3v87g+P5zcP///gcN/jwA73f+5znOc5wA7v938fj8fj+9/ncD8d/Hw4HA4He//n4/H4/H4/H44/H////53B3d3d3d3f+DgcDgcfndz8fj+dzncbjj//////u97//45+Ofjn45+Ofjn45+OcO9/+Px+Px+Px+PxwB4f5zuH4fh+Hc5/h4DvP+87h+H4fh/O/7vOA4DgOAA7v/38fj8fj+9/ncDgcDgc7/84444444A+P7j8D8P8P8f/HwBzv/c5znOecOPx+Px+Px+Px/+9wOGYZznMMw3D4HgeBwDjHZ5meZnmd7jSw88PPDzwc4BznOPweB4HgeD8c5zg4dhnOc4zDsPgeB4DAMBwOA4A/v4OHDg4cOD//zdmZm7mZmZnMP//gM5mZmd2ZmZuwHGO","g":[[0,0,0,5,0,1],[0,3,13,6,2,-12],[5,7,5,9,1,-12],[10,10,12,10,0,-11],[25,9,15,10,1,-13],[42,16,13,16,0,-12],[68,12,13,13,1,-12],[88,3,5,5,1,-12],[90,6,17,6,1,-12],[103,6,17,6,0,-12],[116,5,6,7,1,-12],[120,7,8,11,2,-7],[127,3,5,4,1,-1],[129,5,2,6,0,-5],[131,3,2,4,1,-1],[132,5,13,5,0,-12],[141,9,13,10,1,-12],[156,5,13,10,2,-12],[165,9,13,10,1,-12],[180,8,13,10,1,-12],[193,8,13,10,2,-12],[206,9,13,10,1,-12],[221,9,13,10,1,-12],[236,9,13,10,0,-12],[251,10,13,10,0,-12],[268,9,13,10,1,-12],[283,3,9,4,1,-8],[287,3,12,4,1,-8],[292,9,9,11,1,-8],[303,9,6,11,1,-6],[310,9,9,11,1,-8],[321,9,13,11,1,-12],[336,16,15,18,0,-12],[366,12,13,13,0,-12],[386,11,13,13,1,-12],[404,12,13,13,1,-12],[424,12,13,13,1,-12],[444,9,13,12,1,-12],[459,9,13,11,1,-12],[474,11,13,14,1,-12],[492,11,13,13,1,-12],[510,3,13,6,1,-12],[515,8,13,10,1,-12],[528,12,13,13,1,-12],[548,8,13,11,1,-12],[561,14,13,16,1,-12],[584,11,13,14,1,-12],[602,13,13,14,1,-12],[624,11,13,12,1,-12],[642,13,14,14,1,-12],[665,12,13,13,1,-12],[685,11,13,12,1,-12],[703,9,13,12,2,-12],[718,11,13,13,1,-12],[736,12,13,12,0,-12],[756,17,13,17,0,-12],[784,12,13,12,0,-12],[804,11,13,12,1,-12],[822,9,13,11,1,-12],[837,4,17,6,1,-12],[846,5,13,5,0,-12],[855,4,17,6,0,-12],[864,8,8,11,1,-12],[872,10,1,10,0,4],[874,3,2,5,0,-12],[875,10,10,10,1,-9],[888,10,13,11,1,-12],[905,9,10,10,1,-9],[917,9,13,11,1,-12],[932,9,10,10,1,-9],[944,5,13,6,1,-12],[953,9,14,11,1,-9],[969,9,13,11,1,-12],[984,3,13,5,1,-12],[989,4,17,5,0,-12],[998,9,13,10,1,-12],[1013,3,13,5,1,-12],[1018,14,10,16,1,-9],[1036,9,10,11,1,-9],[1048,10,10,11,1,-9],[1061,10,14,11,1,-9],[1079,9,14,11,1,-9],[1095,6,10,7,1,-9],[1103,9,10,10,1,-9],[1115,5,12,6,1,-11],[1123,9,10,11,1,-9],[1135,10,10,10,0,-9],[1148,14,10,14,0,-9],[1166,10,10,10,0,-9],[1179,10,14,10,0,-9],[1197,8,10,9,1,-9],[1207,4,17,7,1,-12],[1216,1,17,5,2,-12],[1219,4,17,7,2,-12],[1228,8,2,9,0,-4]],"first":32,"last":126,"yAdv":22}};
+
+/* ======================= pills (mirrors PillsView.cpp) ======================= */
+let pLvl = [], pVel = [];
+function drawPills(raw, dt) {
+  const np = Math.min(15, cfg.pillCount | 1), n = raw.length;   // odd only, like PillsView::_count()
+  const slot = g => { if (!cfg.pillBassCenter) return g; const c = np >> 1, k = (g + 1) >> 1; return g === 0 ? c : (g & 1) ? c - k : c + k; };
+  if (pLvl.length !== np) { pLvl = new Array(np).fill(0); pVel = new Array(np).fill(0); }
+  const w = 2 * Math.PI * cfg.springHz, up = 1 - Math.exp(-dt / cfg.attackTau);
+  for (let g = 0; g < np; g++) {
+    let from = Math.floor(g * n / np), to = Math.floor((g + 1) * n / np); if (to <= from) to = from + 1;
+    let v = 0; for (let b = from; b < to && b < n; b++) v = Math.max(v, raw[b]);
+    if (cfg.gamma !== 1) v = Math.pow(v, cfg.gamma);
+    if (cfg.softLimit > 0 && v > cfg.softLimit) { const room = 1 - cfg.softLimit; v = cfg.softLimit + room * Math.tanh((v - cfg.softLimit) / room); }
+    if (cfg.motion === 'spring') { pVel[g] += (w * w * (v - pLvl[g]) - 2 * cfg.damping * w * pVel[g]) * dt; pLvl[g] += pVel[g] * dt; }
+    else if (v > pLvl[g]) pLvl[g] += (v - pLvl[g]) * up; else pLvl[g] = Math.max(v, pLvl[g] - cfg.release * dt);
+    if (pLvl[g] < 0) { pLvl[g] = 0; if (pVel[g] < 0) pVel[g] = 0; }
+    if (pLvl[g] > 1) { pLvl[g] = 1; if (pVel[g] > 0) pVel[g] = 0; }
+  }
+  const img = ctx.getImageData(0, 0, W, W), d = img.data;
+  const bg = hex2rgb(cfg.bg), c1 = hex2rgb(cfg.c1), c2 = hex2rgb(cfg.c2);
+  const total = np * cfg.pillW + (np - 1) * cfg.pillGap, ax = R - Math.floor(total / 2);
+  const cy = cfg.pillY, r = cfg.pillW / 2, halfMax = cfg.pillMaxH / 2;
+  for (let g = 0; g < np; g++) {
+    const h = cfg.pillMinH + pLvl[g] * (cfg.pillMaxH - cfg.pillMinH), hh = h / 2, straight = hh - r;
+    const x0 = ax + slot(g) * (cfg.pillW + cfg.pillGap), px = x0 + r;
+    const yTop = Math.max(0, Math.floor(cy - hh)), yBot = Math.min(W, Math.ceil(cy + hh));
+    for (let y = yTop; y < yBot; y++) {
+      const dy = Math.abs(y + 0.5 - cy);
+      let hw; if (dy <= straight) hw = r; else { const dd = dy - Math.max(0, straight); hw = dd < r ? Math.sqrt(r * r - dd * dd) : 0; }
+      if (hw <= 0) continue;
+      const t = cfg.pillGradient ? Math.min(1, dy / halfMax) : 0;
+      const col = [0, 1, 2].map(k => c1[k] + (c2[k] - c1[k]) * t);
+      for (let x = x0; x < x0 + cfg.pillW && x < W; x++) {
+        if (x < 0) continue;
+        const cov = Math.min(1, hw - Math.abs(x + 0.5 - px) + 0.5); if (cov <= 0) continue;
+        const i = (y * W + x) * 4;
+        for (let k = 0; k < 3; k++) d[i + k] = bg[k] + (col[k] - bg[k]) * cov;
+      }
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+/* ======================= tune screen (mirrors Tuner.cpp + TuneView.cpp) ======================= */
+const STATIONS = ["Energy Zürich", "Flashback FM", "Radio Swiss Pop", "Radio 24", "Radio Zürisee", "Radio Pilatus", "Energy Bern", "SRF 1", "SRF 3", "SRF Virus", "SRF 4 News", "SRF Musikwelle", "Radio Swiss Jazz", "Radio Swiss Classic", "Couleur 3", "Vintageradio.ch", "Radio Paradise (FLAC)", "Sunshine Live Techno", "Techno.FM", "Minimal Mix Radio", "Deep Radio (Deep House)", "Sunshine Live EDM", "Sunshine Live Festival", "Intense Radio (Dance)", "1Mix EDM", "RauteMusik Club"];
+// The radio's fonts (Adafruit GFX FreeSansBold 18pt / 12pt), decoded once.
+for (const f of Object.values(FONTS)) { const s = atob(f.b); f.bits = Uint8Array.from(s, ch => ch.charCodeAt(0)); }
+const F_BIG = FONTS.FreeSansBold18pt7b, F_SMALL = FONTS.FreeSansBold12pt7b, F_COUNT = FONTS.FreeSansBold9pt7b;
+const fGlyph = (f, ch) => { let c = ch.charCodeAt(0); if (c < f.first || c > f.last) c = 63; const g = f.g[c - f.first]; return { bo: g[0], w: g[1], h: g[2], adv: g[3], xo: g[4], yo: g[5] }; };
+const UMAP = { 'ä': ['a', 1], 'Ä': ['A', 1], 'ö': ['o', 1], 'Ö': ['O', 1], 'ü': ['u', 1], 'Ü': ['U', 1], 'ë': ['e', 1], 'ï': ['i', 1], 'ß': ['ss', 0],
+  'à': ['a', 0], 'á': ['a', 0], 'â': ['a', 0], 'è': ['e', 0], 'é': ['e', 0], 'ê': ['e', 0], 'ì': ['i', 0], 'í': ['i', 0], 'î': ['i', 0],
+  'ò': ['o', 0], 'ó': ['o', 0], 'ô': ['o', 0], 'ù': ['u', 0], 'ú': ['u', 0], 'û': ['u', 0], 'ç': ['c', 0], 'É': ['E', 0] };
+function toGlyphs(s) {
+  const c = [], dots = [];
+  for (const ch of s) {
+    if (c.length >= 64) break;
+    if (ch.charCodeAt(0) < 128) { c.push(ch); dots.push(false); continue; }
+    const m = UMAP[ch];
+    if (m) for (const b of m[0]) { c.push(b); dots.push(!!m[1]); } else { c.push('?'); dots.push(false); }
+  }
+  return { c, dots, n: c.length };
+}
+const textW = (f, g, a, b) => { let w = 0; for (let i = a; i < b; i++) w += fGlyph(f, g.c[i]).adv; return w; };
+function wrapLines(f, g, maxW, maxLines) {
+  const out = []; let i = 0;
+  while (i < g.n) {
+    while (i < g.n && g.c[i] === ' ') i++;
+    if (i >= g.n) break;
+    const start = i; let lastFit = -1;
+    for (let j = i; j <= g.n; j++) {
+      if (j === g.n || g.c[j] === ' ') { if (textW(f, g, start, j) <= maxW) lastFit = j; else break; }
+    }
+    if (lastFit < 0 || out.length >= maxLines) return null;
+    out.push([start, lastFit]); i = lastFit;
+  }
+  return out.length ? out : null;
+}
+function layoutMask(name, idx = 0, count = 0) {
+  const mask = new Uint8Array(W * W), g = toGlyphs(name || '');
+  const set = (x, y) => { if (x >= 0 && x < W && y >= 0 && y < W) mask[y * W + x] = 1; };
+  const maxW = W - 2 * cfg.tMargin;
+  let f = F_SMALL, lines = wrapLines(F_BIG, g, maxW, 2);
+  if (lines) f = F_BIG; else lines = wrapLines(F_SMALL, g, maxW, 3) || [[0, g.n]];
+  const showCount = cfg.tShowCount && idx > 0 && count > 0, countGap = 12, countCap = -fGlyph(F_COUNT, '0').yo;
+  const cg = toGlyphs(showCount ? `${idx} / ${count}` : '');
+  const capH = -fGlyph(f, 'H').yo, lineH = f.yAdv, blockH = capH + (lines.length - 1) * lineH + (showCount ? countGap + countCap : 0);
+  let base = R - Math.trunc(blockH / 2) + capH + cfg.tTextY;
+  const dot = f === F_BIG ? 4 : 3;
+  const drawChar = (fnt, gl, x, y) => {                    // Adafruit GFX drawChar, custom font path
+    let bo = gl.bo, bits = 0, bit = 0;
+    for (let yy = 0; yy < gl.h; yy++) for (let xx = 0; xx < gl.w; xx++) {
+      if (!(bit++ & 7)) bits = fnt.bits[bo++];
+      if (bits & 0x80) set(x + gl.xo + xx, y + gl.yo + yy);
+      bits = (bits << 1) & 0xFF;
+    }
+  };
+  for (const [a, b] of lines) {
+    let x = Math.trunc((W - textW(f, g, a, b)) / 2);
+    for (let i = a; i < b; i++) {
+      const gl = fGlyph(f, g.c[i]);
+      drawChar(f, gl, x, base);
+      if (g.dots[i]) {
+        const cx = x + gl.xo + Math.trunc(gl.w / 2), top = base + gl.yo - dot - 2, sp = Math.trunc(gl.w / 4) + 1;
+        for (let yy = 0; yy < dot; yy++) for (let xx = 0; xx < dot; xx++) { set(cx - sp - dot + xx, top + yy); set(cx + sp + xx, top + yy); }
+      }
+      x += gl.adv;
+    }
+    base += lineH;
+  }
+  if (showCount) {
+    const y = base - lineH + countGap + countCap;
+    let x = Math.trunc((W - textW(F_COUNT, cg, 0, cg.n)) / 2);
+    for (let i = 0; i < cg.n; i++) { const gl = fGlyph(F_COUNT, cg.c[i]); drawChar(F_COUNT, gl, x, y); x += gl.adv; }
+  }
+  return mask;
+}
+// liquid height for a level (TuneView.cpp fillHeight): share of the circle's area, or of its height
+function fillHeight(level) {
+  const D = 2 * R;
+  if (level <= 0) return 0; if (level >= 1) return D; if (!cfg.tAreaFill) return level * D;
+  const want = level * Math.PI * R * R; let lo = 0, hi = D;
+  for (let i = 0; i < 20; i++) { const h = (lo + hi) / 2, d = R - h; const a = R * R * Math.acos(d / R) - d * Math.sqrt(Math.max(0, R * R - d * d)); if (a < want) lo = h; else hi = h; }
+  return (lo + hi) / 2;
+}
+// TuneView
+const tv = { mask: null, phase: 'browsing', t: 0, level: 0, vel: 0, wave: 0, hold: 0, done: true, name: '', idx: 0, count: 0, tilt: 0, tiltV: 0 };
+function tvSetStation(name, idx = 0, count = 0, dir = 0) {
+  tv.name = name; tv.idx = idx; tv.count = count; tv.mask = layoutMask(name, idx, count);
+  if (dir) tv.tiltV += dir * cfg.tSlosh * 2 * Math.PI * cfg.tSloshHz;   // kick
+  tv.phase = 'browsing'; tv.t = 0; tv.hold = 0; tv.done = false;
+}
+function tvSetPhase(p) { if (p !== tv.phase) { tv.phase = p; tv.t = 0; tv.hold = 0; } }
+function tvUpdate(dt) {
+  tv.t += dt; tv.wave += dt * cfg.tWaveSpeed * 2 * Math.PI;
+  let target = { browsing: 0, connecting: cfg.tConnectMax * (1 - Math.exp(-tv.t / cfg.tConnectTau)), connected: cfg.tConnectedLvl, playing: 1.03, failed: 0 }[tv.phase];
+  if (tv.phase === 'connected' && tv.level > target) target = tv.level;
+  const w = 2 * Math.PI * cfg.tFillHz;
+  tv.vel += (w * w * (target - tv.level) - 2 * w * tv.vel) * dt; tv.level += tv.vel * dt;
+  if (tv.level < 0) { tv.level = 0; if (tv.vel < 0) tv.vel = 0; }
+  if (tv.level > 1) { tv.level = 1; if (tv.vel > 0) tv.vel = 0; }
+  const ws = 2 * Math.PI * cfg.tSloshHz;
+  tv.tiltV += (-ws * ws * tv.tilt - 2 * cfg.tSloshDamp * ws * tv.tiltV) * dt; tv.tilt += tv.tiltV * dt;
+  tv.tilt = Math.max(-3 * cfg.tSlosh, Math.min(3 * cfg.tSlosh, tv.tilt));
+  if (tv.phase === 'playing' && tv.level >= 0.995) { tv.hold += dt; if (tv.hold * 1000 >= cfg.tHoldMs) tv.done = true; }
+  if (tv.phase === 'failed' && tv.t * 1000 >= cfg.tFailMs) tv.done = true;
+}
+function tvDraw() {
+  const img = ctx.createImageData(W, W), d = img.data;
+  const bg = hex2rgb(cfg.bg), tx = hex2rgb(cfg.tText), lq = hex2rgb(cfg.tLiquid), sf = hex2rgb(cfg.tSurface);
+  const base = W - fillHeight(tv.level), s = Math.min(1, Math.min(tv.level, 1 - tv.level) * 6), a = cfg.tWaveAmp * s, k = 2 * Math.PI / cfg.tWaveLen;
+  const ys = new Int16Array(W);
+  for (let x = 0; x < W; x++) ys[x] = tv.level <= 0.001 ? W + cfg.tSurfaceH : Math.round(base + a * Math.sin(k * x + tv.wave) + 0.5 * a * Math.sin(1.9 * k * x - 1.7 * tv.wave) - s * tv.tilt * (x - R) / R);
+  for (let y = 0, i = 0; y < W; y++) for (let x = 0; x < W; x++, i += 4) {
+    const txt = tv.mask && tv.mask[y * W + x], dd = y - ys[x];
+    const c = dd < 0 ? (txt ? tx : bg) : txt ? bg : dd < cfg.tSurfaceH ? sf : lq;
+    d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+// Tuner + a simulated player (connect time, time to first audio, optional failure)
+const tn = { state: 'idle', pending: 0, playing: 1, turnT: 0, connT: 0, now: 0, req: null, busyUntil: 0 };
+function tuneTurn(delta) {
+  const n = STATIONS.length;
+  if (tn.state === 'idle' || !tn.pending) tn.pending = tn.playing;
+  tn.pending = ((tn.pending - 1 + delta) % n + n) % n + 1;
+  tvSetStation(STATIONS[tn.pending - 1], tn.pending, n, delta > 0 ? 1 : -1); tn.state = 'browsing'; tn.turnT = tn.now;
+  $('knobInfo').textContent = `${tn.pending} / ${n}  ${STATIONS[tn.pending - 1]}`;
+}
+function tunerTick(dt) {
+  tn.now += dt;
+  const r = tn.req;
+  if (r && !r.done && tn.now >= r.endT) { r.done = true; if (r.ok) tn.playing = r.idx; }      // player finished a request
+  switch (tn.state) {
+    case 'browsing':
+      if ((tn.now - tn.turnT) * 1000 < cfg.tSettleMs) break;
+      if (tn.pending !== tn.playing) {
+        const start = Math.max(tn.now, tn.busyUntil);                                       // core 1 works through the queue
+        tn.req = { idx: tn.pending, ok: !cfg.simFail, endT: start + cfg.simConnect, done: false };
+        tn.busyUntil = tn.req.endT; tvSetPhase('connecting'); tn.state = 'connecting';
+      } else { tvSetPhase('playing'); tn.state = 'idle'; }
+      break;
+    case 'connecting':
+      if (!tn.req.done) break;
+      if (tn.req.ok) { tvSetPhase('connected'); tn.connT = tn.now; tn.state = 'connected'; }
+      else { tvSetPhase('failed'); tn.state = 'idle'; }
+      break;
+    case 'connected':
+      if (tn.now - tn.connT >= cfg.simAudio) { tvSetPhase('playing'); tn.state = 'idle'; }
+      break;
+  }
+}
+// When the glass is done the radio goes back to its animation: show the "wave" look like the device.
+function renderWave(dt) {
+  const saved = cfg; cfg = { ...DEFAULTS, ...BUILTIN['wave (fw)'] };
+  const L = moveLevels(shape(computeBands(dt)), dt);
+  ctx.fillStyle = cfg.bg; ctx.fillRect(0, 0, W, W); drawLine(L);
+  cfg = saved;
+}
+function renderTune(dt) {
+  tunerTick(dt);
+  if (!tv.done) { tvUpdate(dt); tvDraw(); }
+  else renderWave(dt);
+}
+
 /* ======================= frame loop ======================= */
 function devicePeriodMs() {
   const push = 14 + 960 / cfg.spiMHz;          // fitted to the measured 38 ms @40 MHz and 26 ms @80 MHz
@@ -696,6 +962,7 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 function render(dt) {
+  if (cfg.type === 'tune') { renderTune(dt); if (cfg.rgb565) quantize565(); return; }
   hueDrift = (hueDrift + cfg.hueSpeed * dt + 360) % 360;
   const raw = computeBands(dt);
   avgShown = raw.reduce((a, b) => a + b, 0) / raw.length;
@@ -708,6 +975,7 @@ function render(dt) {
     case 'radial': drawRadial(L, dt); break;
     case 'ring': drawRing(L, dt); break;
     case 'scope': drawScope(); break;
+    case 'pills': drawPills(raw, dt); break;
   }
   if (cfg.rgb565) quantize565();
 }
@@ -722,14 +990,15 @@ const visible = (c, sec) => {
 };
 function fwTag(c) {
   const t = TYPES.find(t => t.id === cfg.type);
-  const inFw = c.fw === 1 || (c.fw === cfg.type) || (c.fw === 'line' && cfg.type === 'line') || (c.fw === 'bars' && cfg.type === 'bars');
+  if (c.fw === 'sim') return '<span class="tag" style="color:var(--muted)" title="Only simulates the radio, not a setting">SIM</span>';
+  const inFw = c.fw === 1 || (Array.isArray(c.fw) && c.fw.includes(cfg.type)) || (c.fw === cfg.type) || (c.fw === 'line' && cfg.type === 'line') || (c.fw === 'bars' && cfg.type === 'bars');
   return (inFw && t.fw) ? '<span class="tag fw" title="Already a firmware setting">FW</span>' : '<span class="tag new" title="Would need porting to the firmware">NEW</span>';
 }
 function buildTypes() {
   $('types').innerHTML = TYPES.map(t => `<button class="type" data-type="${t.id}" aria-pressed="${cfg.type === t.id}"><b>${t.name} ${t.fw ? '<span class="tag fw">FW</span>' : '<span class="tag new">NEW</span>'}</b><small>${t.desc}</small></button>`).join('');
   $('types').querySelectorAll('.type').forEach(b => b.onclick = () => { cfg.type = b.dataset.type; prevPx = []; caps = []; buildAll(); });
 }
-const openSecs = new Set(['spectrum', 'motion', 'shape', 'color']);
+const openSecs = new Set(['spectrum', 'motion', 'shape', 'color', 'pills', 'tune']);
 function buildSections() {
   const host = $('sections'); host.innerHTML = '';
   for (const sec of SECTIONS) {
@@ -757,6 +1026,8 @@ function buildSections() {
         if (c.k === 'fftSize') setFft();
         if (['bands', 'spanW', 'gap', 'symmetric'].includes(c.k)) { prevPx = []; caps = []; }
         if (c.type === 'select' || c.type === 'bool' || ['halo', 'gradient'].includes(c.k)) buildSections();
+        if (['tMargin', 'tTextY', 'tShowCount'].includes(c.k) && tv.name) tv.mask = layoutMask(tv.name, tv.idx, tv.count);
+        if (c.k === 'pillCount') { pLvl = []; pVel = []; }
         updateExport();
       });
     }
@@ -788,6 +1059,23 @@ const f = v => (Math.round(v * 1000) / 1000).toString().replace(/^(-?\d+)$/, '$1
 function cppExport() {
   const t = TYPES.find(t => t.id === cfg.type), name = (activePreset || 'mine').replace(/[^a-z0-9]+/gi, '_').replace(/_+$/, '').toLowerCase() || 'mine';
   const L = [];
+  if (cfg.type === 'tune') {
+    L.push('// ===== myoptions.h =====');
+    L.push(`#define TUNE_SETTLE_MS      ${cfg.tSettleMs}`);
+    L.push('');
+    L.push('// ===== ViewManager.cpp: static TuneView s_tune(tuneCfg()); =====');
+    L.push('static TuneConfig tuneCfg() {');
+    L.push('  TuneConfig c;');
+    L.push(`  c.margin = ${cfg.tMargin}; c.textY = ${cfg.tTextY};`);
+    L.push(`  c.waveAmp = ${f(cfg.tWaveAmp)}; c.waveLen = ${f(cfg.tWaveLen)}; c.waveSpeed = ${f(cfg.tWaveSpeed)}; c.surfaceH = ${cfg.tSurfaceH};`);
+    L.push(`  c.areaFill = ${cfg.tAreaFill}; c.slosh = ${f(cfg.tSlosh)}; c.sloshHz = ${f(cfg.tSloshHz)}; c.sloshDamp = ${f(cfg.tSloshDamp)}; c.showCount = ${cfg.tShowCount};`);
+    L.push(`  c.fillHz = ${f(cfg.tFillHz)}; c.connectTau = ${f(cfg.tConnectTau)}; c.connectMax = ${f(cfg.tConnectMax)}; c.connectedLvl = ${f(cfg.tConnectedLvl)};`);
+    L.push(`  c.holdMs = ${cfg.tHoldMs}; c.failMs = ${cfg.tFailMs};`);
+    L.push(`  c.bg = ${hex565(cfg.bg)}; c.text = ${hex565(cfg.tText)}; c.liquid = ${hex565(cfg.tLiquid)}; c.surface = ${hex565(cfg.tSurface)};   // ${cfg.bg} ${cfg.tText} ${cfg.tLiquid} ${cfg.tSurface}`);
+    L.push('  return c;');
+    L.push('}');
+    return L.join('\n');
+  }
   L.push('// ===== myoptions.h  (shared by all views) =====');
   L.push(`#define VIS_BANDS           ${cfg.bands}`);
   L.push(`#define VIS_FFT_SIZE        ${cfg.fftSize}`);
@@ -834,6 +1122,17 @@ function cppExport() {
     L.push('  return c;');
     L.push('}');
     if (cfg.fill) todo.push('fill below the line');
+  } else if (cfg.type === 'pills') {
+    L.push('// ===== ViewManager.cpp: static PillsView s_pills(pillsCfg()); =====');
+    L.push(`static PillsConfig pillsCfg() {`);
+    L.push(`  PillsConfig c; c.label = "${name}";`);
+    L.push(`  c.count = ${cfg.pillCount}; c.width = ${cfg.pillW}; c.gap = ${cfg.pillGap}; c.minH = ${cfg.pillMinH}; c.maxH = ${cfg.pillMaxH}; c.centerY = ${cfg.pillY};`);
+    L.push(`  c.gamma = ${f(cfg.gamma)}; c.softLimit = ${f(cfg.softLimit)}; c.springHz = ${f(cfg.springHz)}; c.damping = ${f(cfg.damping)};`);
+    L.push(`  c.bassCenter = ${cfg.pillBassCenter};`);
+    L.push(`  c.gradient = ${cfg.pillGradient}; c.color = ${hex565(cfg.c1)}; c.tip = ${hex565(cfg.c2)};   // ${cfg.c1} ${cfg.c2}`);
+    L.push('  return c;');
+    L.push('}');
+    if (cfg.motion !== 'spring') todo.push('attack/release motion for pills (firmware pills use the spring)');
   } else {
     L.push(`// The "${t.name}" view isn't in the firmware yet. Ask Claude to port it and paste the JSON from the JSON tab.`);
   }
@@ -844,7 +1143,12 @@ function cppExport() {
   return L.join('\n');
 }
 function updateExport() { $('exportText').value = exMode === 'cpp' ? cppExport() : JSON.stringify({ name: activePreset, ...diffFromDefaults() }, null, 2); }
-function buildAll() { buildTypes(); buildSections(); buildChips(); updateExport(); }
+function buildAll() {
+  $('knobBox').hidden = cfg.type !== 'tune';
+  if (cfg.type === 'tune' && tv.done && tn.state === 'idle') tuneTurn(1);   // show something right away
+  else if (cfg.type === 'tune' && tv.mask) tv.mask = layoutMask(tv.name, tv.idx, tv.count);  // margin / offset changed
+  buildTypes(); buildSections(); buildChips(); updateExport();
+}
 
 /* ---- source buttons ---- */
 function setSource(m) {
@@ -873,6 +1177,13 @@ function startStream() {
   streamEl.play().catch(() => {});
 }
 $('srcSim').onclick = () => setSource('sim');
+$('turnL').onclick = () => tuneTurn(-1);
+$('turnR').onclick = () => tuneTurn(1);
+document.addEventListener('keydown', e => {
+  if (cfg.type !== 'tune' || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) return;
+  if (e.key === 'ArrowLeft') { tuneTurn(-1); e.preventDefault(); }
+  if (e.key === 'ArrowRight') { tuneTurn(1); e.preventDefault(); }
+});
 $('srcStream').onclick = () => { setSource('stream'); startStream(); };
 $('streamUrl').addEventListener('keydown', e => { if (e.key === 'Enter') { setSource('stream'); startStream(); } });
 $('srcDemo').onclick = () => { setSource('demo'); startDemo(); };

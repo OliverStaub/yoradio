@@ -11,6 +11,8 @@ namespace tap {
   // Copies the newest n mono samples (oldest first) into out.
   // Returns false if no new audio arrived since the last call.
   bool readLatest(int16_t* out, size_t n);
+  // Total mono samples written so far (wraps). Changes as soon as decoded audio flows.
+  uint32_t samplesWritten();
 }
 }
 
